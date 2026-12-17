@@ -5,6 +5,7 @@ import {
   getCoreRowModel,
   getFilteredRowModel,
   getPaginationRowModel,
+  getSortedRowModel,
   useReactTable,
 } from "@tanstack/react-table";
 import React, { useState } from "react";
@@ -19,6 +20,7 @@ import {
   ArrowUpRight,
   CalendarDays,
   SlidersHorizontal,
+  ArrowUpDown,
 } from "lucide-react";
 import "@fontsource/source-serif-4/latin-600.css";
 import "./style.css";
@@ -78,8 +80,8 @@ const sourceUrl = (path: string) =>
   "https://www.legislation.gov.uk/" + path.split("/").map(encodeURIComponent).join("/");
 const pagesize = 10;
 const reports = data.reports.map((fields, id) => {
-  const [kind, path, title, quote, detail] = fields;
-  if (fields.length !== 5 || !isKind(kind)) throw new Error(`Invalid scan row ${id}`);
+  const [kind, path, title, quote, detail, stamp] = fields;
+  if (fields.length !== 6 || !isKind(kind)) throw new Error(`Invalid scan row ${id}`);
   const citation = path
     .replace(
       /^([a-z]+)\/(\d{4})\/(\d+)/,
@@ -94,6 +96,7 @@ const reports = data.reports.map((fields, id) => {
     detail,
     id,
     citation,
+    documentDate: stamp || undefined,
     search: [path, title, quote, detail, citation, categories[kind][0]].join(" ").toLowerCase(),
   };
 });
@@ -102,11 +105,12 @@ function download(rows: Report[]) {
   const escape = (value: string) =>
     '"' + (/^[=+@-]/.test(value) ? "'" : "") + value.replaceAll('"', '""') + '"';
   const csv = [
-    ["Pattern", "Legislation", "Citation", "Evidence", "Detail", "Source"],
+    ["Pattern", "Legislation", "Citation", "Document date", "Evidence", "Detail", "Source"],
     ...rows.map((r) => [
       categories[r.kind][0],
       r.title,
       r.citation,
+      r.documentDate ?? "",
       r.quote,
       r.detail,
       sourceUrl(r.path),
@@ -121,14 +125,22 @@ function download(rows: Report[]) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+function documentDate(stamp?: string) {
+  if (!stamp) return "Date unknown";
+  return stamp.length === 4 ? stamp : date(stamp);
+}
+
 const columns: ColumnDef<Report>[] = [
+  { accessorKey: "documentDate", sortingFn: "basic", sortUndefined: "last" },
   {
     accessorKey: "title",
     header: "Legislation",
     cell: ({ row }) => (
       <span className="min-w-0">
         <span className={row.getIsExpanded() ? "block" : "line-clamp-2"}>{row.original.title}</span>
-        <span className="citation">{row.original.citation}</span>
+        <span className="citation">
+          {row.original.citation} · {documentDate(row.original.documentDate)}
+        </span>
       </span>
     ),
   },
@@ -217,6 +229,15 @@ function Method() {
         material and EU instruments. Some years and provisions are missing.
       </p>
       <p>
+        Of {format(data.coverage.catalog)} distinct document IDs, {format(data.coverage.linked)} had
+        linked text. Stone checked specific clauses from {format(data.coverage.checked)} document
+        IDs. Other checks searched the full export for matching text and amendment records.
+      </p>
+      <p>
+        Document dates use the enactment or making date recorded by Lex. If only the year is
+        available, the year is shown. Undated records appear last in both date orders.
+      </p>
+      <p>
         <a href="https://github.com/remorses/stone-lang">Stone</a> checks dates, whole-year age
         ranges and deadlines. The other checks compare references, wording and amendment records. A
         finding is a prompt to inspect the source. It does not establish a legal error.
@@ -264,22 +285,25 @@ function App() {
     data: reports,
     columns,
     initialState: {
-      columnVisibility: { search: false },
+      columnVisibility: { search: false, documentDate: false },
       pagination: { pageSize: pagesize, pageIndex: 0 },
     },
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
+    getSortedRowModel: getSortedRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
     getRowCanExpand: () => true,
   });
   const type = table.getColumn("kind");
   const search = table.getColumn("search");
   if (!type || !search) throw new Error("Missing filter column");
-  const items = table.getFilteredRowModel().rows;
+  const sort = table.getState().sorting[0];
+  const items = table.getSortedRowModel().rows;
   const first = table.getState().pagination.pageIndex * pagesize;
   const reset = () => {
     setTerm("");
     table.resetColumnFilters();
+    table.resetSorting();
     table.resetPageIndex();
   };
   function move(step: 1 | -1) {
@@ -351,7 +375,7 @@ function App() {
                 Download CSV
               </button>
             </div>
-            <div className="tools flex flex-col gap-3 sm:flex-row">
+            <div className="tools flex flex-col gap-3 lg:flex-row">
               <label className="grow">
                 <Search size={18} />
                 <input
@@ -380,6 +404,23 @@ function App() {
                       {label}
                     </option>
                   ))}
+                </select>
+                <ChevronDown size={16} />
+              </label>
+              <label>
+                <ArrowUpDown size={16} />
+                <select
+                  aria-label="Sort by document date"
+                  value={sort ? (sort.desc ? "desc" : "asc") : ""}
+                  onChange={(e) => {
+                    const order = e.target.value;
+                    table.setSorting(order ? [{ id: "documentDate", desc: order === "desc" }] : []);
+                    table.resetPageIndex();
+                  }}
+                >
+                  <option value="">Default order</option>
+                  <option value="desc">Newest first</option>
+                  <option value="asc">Oldest first</option>
                 </select>
                 <ChevronDown size={16} />
               </label>
