@@ -32,18 +32,62 @@ def extract(db, table, pattern, names, prefilter, content="text"):
                [f"({pattern})", ["quote", *names]])
 
 
+HEADING = re.compile(r"(?im)^Section [^\n*]+\*\*([^*\n]+)\*\*")
+AMENDED_ACT = re.compile(
+    r"(?im)^(?:\d+\)\s*)?(?:the )?([^\n;]{1,150}? Act \d{4})"
+    r"(?: \([^)]*\))? is (?:modified|amended) as follows"
+)
+QUOTED = re.compile(r'“[^”]*”|"[^"]*"')
+REFERENCE = re.compile(f"({DEFINITION})?({LOCAL})", re.I)
+
+
+def reference_rows(db):
+    titles = dict(db.execute("""
+        select lower(title), min(id) from legislation
+        where title is not null group by lower(title) having count(distinct id)=1
+    """).fetchall())
+    rows = db.execute("""
+        select legislation_id, id, text from legislation_section
+        where regexp_matches(text, ?, 'i')
+    """, [LOCAL])
+    while batch := rows.fetchmany(500):
+        for parent, source, text in batch:
+            # A schedule may amend several Acts. Stop carrying context at each heading.
+            for block in re.split(r"(?im)(?=^Section [^\n*]+\*\*)", text):
+                heading = HEADING.match(block)
+                amendments = list(AMENDED_ACT.finditer(block))
+                title = heading[1] if heading else ""
+                amendment_index = 0
+                quotes = list(QUOTED.finditer(block))
+                for ref in REFERENCE.finditer(block):
+                    while amendment_index < len(amendments) and amendments[amendment_index].end() <= ref.start():
+                        title = amendments[amendment_index][1]
+                        amendment_index += 1
+                    prefix, _, quote, kind, num, scope = ref.groups()
+                    owner = parent
+                    if any(q.start() < ref.start(3) < q.end() for q in quotes):
+                        # Quoted wording can belong to a different instrument.
+                        owner = titles.get(title.strip().lower()) if scope.lower() == "this act" else None
+                    yield owner, source, quote, kind, num, scope, ref[0] if prefix else None
+
+
 def references(db):
-    # Collect the immediate prefix so explicit definition lookups can be identified.
-    extract(db, "refs", "(?i)" + LOCAL, ["kind", "num", "scope"], "text like '% of %'")
-    extract(db, "definitions", "(?i)" + DEFINITION + LOCAL, ["term", "kind", "num", "scope"],
-            "text like '% of %' and (text like '%meaning%' or text like '%defined%')")
+    records = list(reference_rows(db))
+    columns = list(map(list, zip(*records))) if records else [[] for _ in range(7)]
+    db.execute("""create temp table refs as
+        select distinct unnest(?::varchar[]) as parent, unnest(?::varchar[]) as source,
+        unnest(?::varchar[]) as quote, unnest(?::varchar[]) as kind, unnest(?::varchar[]) as num,
+        unnest(?::varchar[]) as scope, unnest(?::varchar[]) as definition""", columns)
+    db.execute("""create temp table definitions as
+        select distinct parent, source, definition as quote, kind, num, scope
+        from refs where definition is not null""")
     db.execute("""create temp table targets as
         select distinct legislation_id as parent, lower(id) as target
         from legislation_section where starts_with(id, legislation_id || '/')""")
     for table in ("refs", "definitions"):
         db.execute(f"""create temp table {table}_checked as
             with named as (
-              select *, parent || '/' || lower(kind) || '/' || upper(num) as target
+              select distinct parent, source, quote, kind, parent || '/' || lower(kind) || '/' || upper(num) as target
               from {table} where (lower(kind), lower(scope)) in
                 (('section','this act'),('regulation','these regulations'),('article','this order')))
             select named.*, t.target is null as missing
@@ -108,14 +152,51 @@ def textual(db):
 
 # Only direct statements about the instrument itself. Do not infer a start
 # from references to another instrument or from deemed commencement.
+DATE_TEXT = (r"(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+(?:day\s+of\s+)?"
+             r"([A-Za-z]+),?\s+(\d{4})\b")
 COMMENCEMENT = re.compile(
-    r"(?im)^[ \t]*(?:\(?1\)?[.\s—–-]+(?:\(?1\)?\s+)?)?"
-    r"(?:This (?:Order|Act|Scheme|Instrument)|These (?:Rules|Regulations))\s+"
-    r"(?:may be cited as [^;\n]{1,400}?\b(?P<cited>\d{4}),?\s+(?:and\s+)?(?:(?:they|it)\s+)?)?"
-    r"(?:(?:shall|will)\s+)?comes? into (?:force|operation) on (?:the )?"
-    r"(\d{1,2})(?:st|nd|rd|th)? (?:day of )?([a-z]+) (\d{4})\b"
-    r"(?=\s*(?:[.]|$|and ceases to have effect))"
+    r"(?im)^[ \t]*(?:(?:\(\d+\)|\d+[.) —–-])[. \t—–-]*){0,2}"
+    r"(?:This (?:Order|Act|Scheme|Instrument|Warrant|Regulation|Directive|Decision)"
+    r"|These (?:Rules|Regulations|Directions|Byelaws))"
+    r"(?:,?\s+(?:which\s+)?may be cited as [^;]{1,400}?\b(?P<cited>\d{4})[”\"]?,?"
+    r"(?:\s+and)?(?:\s+(?:they|it))?)?"
+    r"\s+(?:(?:shall|will)\s+)?(?:comes?|enter) into (?:force|operation) on\s+"
+    + DATE_TEXT + r"(?=\s*(?:[.]|$|and ceases to have effect))"
 )
+PERIOD_TEXT = re.compile(
+    r"(?i)\b(?:period from|beginning on|starting on|commencing on)\s+" + DATE_TEXT
+    + r"\s+(?:to|until|and ending (?:on|with)|and expiring on)\s+" + DATE_TEXT
+)
+
+
+def parse_date(parts):
+    return date.strptime(" ".join(parts), "%d %B %Y")
+
+
+def literal(day):
+    return f"date({day.year}, {day.month}, {day.day})"
+
+
+def date_ranges(db):
+    matches = db.execute("""
+        select legislation_id, id, text from legislation_section
+        where regexp_matches(text, '(from|beginning on|starting on|commencing on) (the )?[0-9]', 'i')
+        order by legislation_id, id, text
+    """)
+    seen = set()
+    while batch := matches.fetchmany(1000):
+        for parent, source, text in batch:
+            for match in PERIOD_TEXT.finditer(text):
+                try:
+                    first = parse_date(match.groups()[:3])
+                    last = parse_date(match.groups()[3:])
+                except ValueError:
+                    continue
+                key = (parent, source, first, last)
+                if key not in seen:
+                    seen.add(key)
+                    yield ("date_range", parent, source, "", match[0], "", "",
+                           f"{literal(first)} <= {literal(last)}")
 
 
 def commencement(db):
@@ -129,7 +210,7 @@ def commencement(db):
         )
         select distinct s.legislation_id, s.id, s.text, d.made, d.yr
         from legislation_section s join dates d on s.legislation_id=d.id
-        where regexp_matches(s.text, 'comes? into (force|operation) on ', 'i')
+        where regexp_matches(s.text, '(comes?|enter) into (force|operation) on ', 'i')
           and s.id not like '%/schedule%'
         order by s.legislation_id, s.id, s.text
     """)
@@ -139,7 +220,7 @@ def commencement(db):
             if match["cited"] and year and int(match["cited"]) != year:
                 continue
             try:
-                start = date.strptime(" ".join(match.groups()[1:]), "%d %B %Y")
+                start = parse_date(match.groups()[1:])
             except ValueError:
                 continue
             if (parent, start) in seen:
@@ -148,8 +229,7 @@ def commencement(db):
             if made:
                 name = "commencement"
                 label = made.isoformat()
-                expr = (f"date({made.year}, {made.month}, {made.day}) <= "
-                        f"date({start.year}, {start.month}, {start.day})")
+                expr = f"{literal(made)} <= {literal(start)}"
             elif year and 1000 <= year <= 9999:
                 name = "commencement_year"
                 label = str(year)
@@ -228,10 +308,11 @@ def scan(db, folder, stone):
                 stats[name]["unindexed"] = unindexed
             print(name, stats[name], flush=True)
 
-    for name in ("age_bounds", "age_overlap", "deadline", "commencement", "commencement_year"):
+    for name in ("age_bounds", "age_overlap", "deadline", "commencement", "commencement_year", "date_range"):
         stats[name] = {"queries": 0, "failed": 0}
     rows = list(numeric(db))
     rows.extend(commencement(db))
+    rows.extend(date_ranges(db))
     models = [f"@check\ndef p_{i}({args}):\n    assert {expr}\n\n"
               for i, (*_, args, expr) in enumerate(rows)]
     (folder / "patterns.stone").write_text("".join(models))

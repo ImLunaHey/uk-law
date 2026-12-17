@@ -41,6 +41,10 @@ const categories = {
     "Early start year",
     "The stated start precedes the catalogue year. Only the year was available. Check the original text and metadata.",
   ],
+  date_range: [
+    "Reversed period",
+    "The stated period ends before it starts. Check the source wording and any changes to these dates.",
+  ],
   age_overlap: [
     "Age overlap",
     "Two age ranges share at least one whole year. They may apply to different groups.",
@@ -50,11 +54,11 @@ const categories = {
     "No whole-year age satisfies these bounds. Check the source layout and wording.",
   ],
   refs: [
-    "Missing reference",
+    "Unresolved reference",
     "The target number is absent from the available index for this provision type. The dataset may be incomplete.",
   ],
   definitions: [
-    "Missing definition",
+    "Unresolved definition",
     "The provision cited for this definition could not be located in the index.",
   ],
   competing_edits: [
@@ -186,6 +190,10 @@ const columns: ColumnDef<Report>[] = [
 function Finding({ row }: { row: Row<Report> }) {
   const { kind, path, quote, detail } = row.original;
   const description = categories[kind][1];
+  const target =
+    kind === "refs" || kind === "definitions"
+      ? detail.match(/^https?:\/\/www\.legislation\.gov\.uk\/id\/(.+) target absent$/)?.[1]
+      : undefined;
   const open = row.getIsExpanded();
   const period = kind === "period";
   const numeric = [
@@ -194,6 +202,7 @@ function Finding({ row }: { row: Row<Report> }) {
     "deadline",
     "commencement",
     "commencement_year",
+    "date_range",
   ].includes(kind);
   return (
     <li>
@@ -222,17 +231,50 @@ function Finding({ row }: { row: Row<Report> }) {
                 </a>
               ))}
             </div>
+          ) : target ? (
+            <p className="break-all">
+              <a href={sourceUrl(target)} target="_blank" rel="noreferrer">
+                Check cited provision · {target}
+              </a>
+            </p>
           ) : (
             !numeric && !period && <p className="break-all">{detail}</p>
           )}
           <a href={sourceUrl(path)} target="_blank" rel="noreferrer">
-            View on legislation.gov.uk <ArrowUpRight size={16} />
+            {target ? "View source passage" : "View on legislation.gov.uk"}{" "}
+            <ArrowUpRight size={16} />
           </a>
         </div>
       )}
     </li>
   );
 }
+const coverage = data.coverage;
+const percent = (count: number, total: number) =>
+  total ? ((100 * count) / total).toFixed(1) + "%" : "—";
+
+function Coverage() {
+  return (
+    <div className="coverage">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <strong>Stone coverage · {percent(coverage.checked, coverage.linked)}</strong>
+        <span>
+          {format(coverage.checked)} of {format(coverage.linked)} documents with text
+        </span>
+      </div>
+      <progress
+        aria-label="Documents with at least one Stone check"
+        value={coverage.checked}
+        max={coverage.linked}
+      />
+      <p>
+        Each document counts once if Stone checked at least one clause.{" "}
+        <a href="#methodology">How we count</a>
+      </p>
+    </div>
+  );
+}
+
 function Method() {
   return (
     <section className="method">
@@ -245,8 +287,9 @@ function Method() {
       <p>
         Of {format(data.coverage.catalog)} distinct document IDs, {format(data.coverage.linked)} had
         linked text. Stone checked specific clauses from {format(data.coverage.checked)} of those
-        documents ({((100 * data.coverage.checked) / data.coverage.linked).toFixed(1)}%). Other
-        checks searched the full export for matching text and amendment records.
+        documents ({percent(coverage.checked, coverage.linked)}). That leaves{" "}
+        {format(coverage.linked - coverage.checked)} documents with text and no Stone check. Another{" "}
+        {format(coverage.catalog - coverage.linked)} catalogue records lack linked text.
       </p>
       <p>
         Commencement checks compare a stated start with the recorded making or enactment date. When
@@ -254,6 +297,11 @@ function Method() {
         dates within that year. Excluding documents with only this year check leaves{" "}
         {format(data.coverage.beyondYear)} documents. Coverage counts documents with at least one
         checked clause. No whole-document proof is implied.
+      </p>
+      <p>
+        To reach every document we need the missing texts and more rules for the remaining wording.
+        Checking every clause would also require mapping definitions, exceptions, amendments and
+        cross-references across documents and reviewing each translation.
       </p>
       <p>
         Document dates use the enactment or making date recorded by Lex. If only the year is
@@ -289,8 +337,8 @@ function Method() {
       <p>
         Counts include individual clauses, pairs and references. Definition lookups can also appear
         as missing references. The list excludes {format(data.patterns.refs.unindexed)} references
-        without an index for that provision type. The order check runs several solver queries per
-        order.
+        without a usable index or a clear target document. Quoted amendment text can refer to the
+        Act being amended. The order check runs several solver queries per order.
       </p>
     </section>
   );
@@ -380,6 +428,7 @@ function App() {
             </div>
           ))}
         </dl>
+        <Coverage />
         {method ? (
           <Method />
         ) : (

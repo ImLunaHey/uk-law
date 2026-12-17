@@ -14,7 +14,7 @@ class PatternTests(unittest.TestCase):
         self.db = duckdb.connect()
         self.addCleanup(self.db.close)
         self.db.execute("""create table legislation_section(legislation_id varchar, id varchar, text varchar);
-            create table legislation(id varchar, enactment_date varchar, year integer);
+            create table legislation(id varchar, enactment_date varchar, year integer, title varchar);
             create table amendment(changed_url varchar, changed_provision_url varchar,
             changed_provision varchar, affecting_legislation varchar,
             affecting_provision_url varchar, type_of_effect varchar)""")
@@ -72,7 +72,7 @@ class PatternTests(unittest.TestCase):
                 self.assertEqual(next(csv.DictReader(f))["target"], "A/article/7")
 
     def test_commencement_precision_and_scope(self):
-        self.db.execute("""insert into legislation values
+        self.db.execute("""insert into legislation(id,enactment_date,year) values
             ('A', '2024-03-01', 2024), ('B', null, 2024), ('C', null, null),
             ('D', '2024-02-01', 2024), ('D', '2024-03-01', 2024)""")
         self.add("1.—(1) This Order may be cited as the Sample Order 2024 and shall come into force on 29th February 2024.")
@@ -89,3 +89,32 @@ class PatternTests(unittest.TestCase):
             stats = patterns.scan(self.db, Path(tmp), STONE)
             self.assertEqual(stats["commencement"], {"queries": 2, "failed": 1})
             self.assertEqual(stats["commencement_year"], {"queries": 2, "failed": 1})
+
+    def test_amendment_quotes_follow_the_named_act(self):
+        self.db.execute("""insert into legislation(id,title) values
+            ('ukpga/1993/44','Crofters (Scotland) Act 1993'),
+            ('other','Other Act 2000')""")
+        self.add("Existing target", "50B", "ukpga/1993/44")
+        self.add("Indexed", 1, "other")
+        self.add('Section 1) **Crofters (Scotland) Act 1993**\n'
+                 '1) The Crofters (Scotland) Act 1993 is modified as follows.\n'
+                 'For “section 50B of this Act” substitute “section 50B(6) of this Act”.\n'
+                 'Section 2) **Other Act 2000**\nFor “section 50B of this Act” substitute “x”.\n'
+                 'Also see section 4 of this Act.', act="asp/2026/17")
+        self.add('For “section 50B of this Act” substitute “x”.', 2, 'asp/2026/17')
+        hits = list(patterns.references(self.db))[0][2]
+        self.assertEqual({row[2] for row in hits}, {"other/section/50B", "asp/2026/17/section/4", None})
+        self.assertEqual(self.db.execute("""select count(*) from refs_checked
+            where target='ukpga/1993/44/section/50B' and not missing""").fetchone()[0], 2)
+
+    def test_periods_and_older_commencement_forms(self):
+        self.db.execute("insert into legislation values ('A', '2022-02-01', 2022, 'Test')")
+        self.add('(2) These Rules shall come into operation on the 1st day of January, 2022.')
+        self.add('This Regulation shall enter into force on 4 February 2022.', 2)
+        self.add('The period from 1 May 2022 to 30 April 2022.', 3)
+        self.add('The period beginning on 2 July 2022 and ending on 2 July 2022.', 4)
+        self.add('Change the date from 1 May 2022 to 30 April 2022.', 5)
+        with tempfile.TemporaryDirectory() as tmp:
+            stats = patterns.scan(self.db, Path(tmp), STONE)
+            for key in ("commencement", "date_range"):
+                self.assertEqual(stats[key], {"queries": 2, "failed": 1})
