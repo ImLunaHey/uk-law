@@ -111,3 +111,11 @@ Use `pnpm dev` for local development. The browser tests use the production build
 [GitHub Pages](https://imlunahey.github.io/uk-law/) publishes the checked-in scan snapshot. Every push to `main` builds the Vite and React site, runs the Playwright tests, and deploys only `apps/web/dist` if the website checks pass. Pull requests run the same checks without publishing. To redeploy, run the Website workflow on `main`. The ChatGPT Sites copy is independently hosted.
 
 Use [Conventional Commits](https://www.conventionalcommits.org/) for the PR title and every commit title. For example, `feat(web): add a date filter` and `fix: handle incomplete references` are valid. The workflow accepts build, chore, ci, docs, feat, fix, perf, refactor, revert, style and test. Scope and the breaking-change marker are optional. Rebase to update your branch without introducing automatic merge titles.
+
+## Official XML sample
+
+After running the Lex scan, use `./run official_sample.py` to try five fixed missing IDs against [legislation.gov.uk XML](https://www.legislation.gov.uk/developer/formats/xml). Only IDs still lacking linked text are requested. Requests start at least five seconds apart. Successful XML responses are cached under `data/official-sample/`. Run the same command again to retry failures. The script stops on HTTP 429 or 503.
+
+The sample checks the document identifier and extracts text from supported top-level provisions, schedules and annexes. It omits metadata, explanatory notes, historical alternatives, formatting and some tables. The original XML remains available for verification. A successful extraction does not guarantee a complete document. The default XML may be revised or as made and can differ in date from the Lex snapshot.
+
+`results.csv` lists document outcomes. `sections.jsonl` contains provision IDs, flattened text, source URLs, returned document URIs and retrieval times. Neither file changes the main scan, reported coverage or website.
