@@ -83,6 +83,8 @@ The caller must establish employee status, continuity and applicability. Zero me
 
 ## Findings website
 
+The Vite and React site uses strict TypeScript. Run `pnpm typecheck` in `apps/web` to check the application, Vite configuration and Playwright tests. The production build runs this check automatically.
+
 The static site includes a snapshot of review rows, failed numerical checks and flagged orders. It runs locally without a database or server. Open `apps/web/dist/index.html` after building.
 
 ```sh

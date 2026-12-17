@@ -1,4 +1,6 @@
 import {
+  type ColumnDef,
+  type Row,
   flexRender,
   getCoreRowModel,
   getFilteredRowModel,
@@ -23,6 +25,7 @@ import "./style.css";
 import Parliament from "./Parliament";
 import data from "./scan.json";
 
+type Kind = keyof typeof data.patterns | "period";
 const categories = {
   period: [
     "Reversed dates",
@@ -57,23 +60,30 @@ const categories = {
     "Following a chain of quoted aliases leads back to the original term.",
   ],
   deadline: ["Deadline window", "The day limits leave no available day."],
-};
-const format = (n) => n.toLocaleString("en-GB");
-const date = (s) =>
+} satisfies Record<Kind, [string, string]>;
+
+function isKind(value: string): value is Kind {
+  return Object.hasOwn(categories, value);
+}
+
+const format = (n: number) => n.toLocaleString("en-GB");
+const date = (s: string) =>
   new Date(s).toLocaleDateString("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",
     timeZone: "UTC",
   });
-const sourceUrl = (path) =>
+const sourceUrl = (path: string) =>
   "https://www.legislation.gov.uk/" + path.split("/").map(encodeURIComponent).join("/");
 const pagesize = 10;
-const reports = data.reports.map(([kind, path, title, quote, detail], id) => {
+const reports = data.reports.map((fields, id) => {
+  const [kind, path, title, quote, detail] = fields;
+  if (fields.length !== 5 || !isKind(kind)) throw new Error(`Invalid scan row ${id}`);
   const citation = path
     .replace(
       /^([a-z]+)\/(\d{4})\/(\d+)/,
-      (_, prefix, year, n) => prefix.toUpperCase() + " " + year + "/" + n,
+      (_, prefix: string, year: string, n: string) => prefix.toUpperCase() + " " + year + "/" + n,
     )
     .replace(/\/(section|schedule|article|regulation)\//, " · $1 ");
   return {
@@ -87,8 +97,9 @@ const reports = data.reports.map(([kind, path, title, quote, detail], id) => {
     search: [path, title, quote, detail, citation, categories[kind][0]].join(" ").toLowerCase(),
   };
 });
-function download(rows) {
-  const escape = (value) =>
+type Report = (typeof reports)[number];
+function download(rows: Report[]) {
+  const escape = (value: string) =>
     '"' + (/^[=+@-]/.test(value) ? "'" : "") + value.replaceAll('"', '""') + '"';
   const csv = [
     ["Pattern", "Legislation", "Citation", "Evidence", "Detail", "Source"],
@@ -110,7 +121,7 @@ function download(rows) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-const columns = [
+const columns: ColumnDef<Report>[] = [
   {
     accessorKey: "title",
     header: "Legislation",
@@ -125,8 +136,8 @@ const columns = [
     accessorKey: "kind",
     header: "Finding type",
     filterFn: "equalsString",
-    cell: ({ getValue }) => (
-      <span className={"tag " + getValue()}>{categories[getValue()][0]}</span>
+    cell: ({ row }) => (
+      <span className={"tag " + row.original.kind}>{categories[row.original.kind][0]}</span>
     ),
   },
   {
@@ -152,7 +163,7 @@ const columns = [
   { accessorKey: "search", filterFn: "includesString" },
 ];
 
-function Finding({ row }) {
+function Finding({ row }: { row: Row<Report> }) {
   const { kind, path, quote, detail } = row.original;
   const description = categories[kind][1];
   const open = row.getIsExpanded();
@@ -220,11 +231,12 @@ function Method() {
         </thead>
         <tbody>
           {Object.entries(categories).map(([kind, [label]]) => {
-            const m = data.patterns[kind];
+            if (!isKind(kind)) throw new Error("Unknown finding type");
+            const m = kind === "period" ? { queries: data.orders } : data.patterns[kind];
             return (
               <tr key={kind}>
                 <td>{label}</td>
-                <td>{format(m?.queries ?? m?.extracted ?? data.orders)}</td>
+                <td>{format("queries" in m ? m.queries : m.extracted)}</td>
                 <td>{format(reports.filter((r) => r.kind === kind).length)}</td>
               </tr>
             );
@@ -261,6 +273,8 @@ function App() {
     getRowCanExpand: () => true,
   });
   const type = table.getColumn("kind");
+  const search = table.getColumn("search");
+  if (!type || !search) throw new Error("Missing filter column");
   const items = table.getFilteredRowModel().rows;
   const first = table.getState().pagination.pageIndex * pagesize;
   const reset = () => {
@@ -268,9 +282,9 @@ function App() {
     table.resetColumnFilters();
     table.resetPageIndex();
   };
-  function move(step) {
+  function move(step: 1 | -1) {
     table.setPageIndex((index) => index + step);
-    document.getElementById("list").focus();
+    document.getElementById("list")?.focus();
   }
   return (
     <>
@@ -306,12 +320,14 @@ function App() {
           <Parliament />
         </div>
         <dl className="metrics grid grid-cols-2 md:grid-cols-4">
-          {[
-            [data.records.legislation, "Legislation records"],
-            [data.records.legislation_section, "Sections scanned"],
-            [data.records.amendment, "Amendment records"],
-            [data.queries, "Stone queries"],
-          ].map(([n, label]) => (
+          {(
+            [
+              [data.records.legislation, "Legislation records"],
+              [data.records.legislation_section, "Sections scanned"],
+              [data.records.amendment, "Amendment records"],
+              [data.queries, "Stone queries"],
+            ] as const
+          ).map(([n, label]) => (
             <div key={label} className="flex flex-col-reverse">
               <dt>{label}</dt>
               <dd>{format(n)}</dd>
@@ -345,7 +361,7 @@ function App() {
                   value={term}
                   onChange={(e) => {
                     setTerm(e.target.value);
-                    table.getColumn("search").setFilterValue(e.target.value.trim());
+                    search.setFilterValue(e.target.value.trim());
                   }}
                 />
               </label>
@@ -353,7 +369,7 @@ function App() {
                 <SlidersHorizontal size={16} />
                 <select
                   aria-label="Finding type"
-                  value={type.getFilterValue() ?? ""}
+                  value={String(type.getFilterValue() ?? "")}
                   onChange={(e) => {
                     type.setFilterValue(e.target.value);
                   }}
@@ -369,8 +385,10 @@ function App() {
               </label>
             </div>
             <div className="columns headings" aria-hidden="true">
-              {table.getVisibleLeafColumns().map((column) => (
-                <span key={column.id}>{column.columnDef.header}</span>
+              {table.getFlatHeaders().map((header) => (
+                <span key={header.id}>
+                  {flexRender(header.column.columnDef.header, header.getContext())}
+                </span>
               ))}
             </div>
             <ul>
@@ -417,4 +435,6 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+const root = document.getElementById("root");
+if (!root) throw new Error("Missing application root");
+createRoot(root).render(<App />);

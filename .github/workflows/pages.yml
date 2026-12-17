@@ -27,7 +27,7 @@ jobs:
         with:
           package_json_file: apps/web/package.json
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec oxlint src vite.config.js web.spec.js
+      - run: pnpm exec oxlint src vite.config.ts web.spec.ts
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test

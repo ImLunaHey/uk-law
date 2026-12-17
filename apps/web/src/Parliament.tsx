@@ -1,6 +1,8 @@
-const repeat = (count, draw) => Array.from({ length: count }, (_, i) => draw(i));
+import type { ReactNode } from "react";
+const repeat = (count: number, draw: (index: number) => ReactNode) =>
+  Array.from({ length: count }, (_, i) => draw(i));
 
-function Tower({ x, y, width = 18 }) {
+function Tower({ x, y, width = 18 }: { x: number; y: number; width?: number }) {
   return (
     <g transform={`translate(${x} ${y})`}>
       <path d={`M0 140V0h${width}v140 M-1 4h${width + 2}M-1 9h${width + 2}`} />
