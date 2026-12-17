@@ -2,9 +2,9 @@
 
 ## Bulk scan on 13 December 2026 data
 
-The [Lex export](https://lex.lab.i.ai.gov.uk/) supplied 220,109 legislation rows and 1,935,268 section rows across 629 files. Of 219,832 distinct legislation IDs, 172,911 had linked nonblank text. Some section IDs repeat. The export includes historical and EU material and lacks section files for 1996 and 2000–2004. It cannot establish current legal effect or complete coverage of UK law.
+The [Lex export](https://lex.lab.i.ai.gov.uk/) supplied 220,109 legislation rows 1,935,268 section rows and 2,628,441 amendment rows across 630 files. Of 219,832 distinct legislation IDs, 172,911 had linked nonblank text. Some section IDs repeat. The export includes historical and EU material and lacks section files for 1996 and 2000–2004. It cannot establish current legal effect or complete coverage of UK law.
 
-The scanner recognises one whole-clause form for orders with explicit commencement and cessation dates. It interprets the start as inclusive and the end as exclusive, ignoring amendments and other provisions. It passes the original date order to Stone, which checks that the period is nonempty and that the rule can apply. Independent batches contain up to 100 orders each.
+The original date check recognises one whole-clause form for orders with explicit commencement and cessation dates. It interprets the start as inclusive and the end as exclusive, ignoring amendments and other provisions. It passes the original date order to Stone, which checks that the period is nonempty and that the rule can apply. Independent batches contain up to 100 orders each.
 
 Of 1,073 matched orders, 1,071 passed. Stone proved 5,361 queries and failed four, with none unknown. Each of the following orders failed both the ordering and reachability checks. Article 1 in each published PDF confirms the dates.
 
@@ -14,6 +14,35 @@ Of 1,073 matched orders, 1,071 passed. Stone proved 5,361 queries and failed fou
 | [SSI 2024/287](https://www.legislation.gov.uk/ssi/2024/287/pdfs/ssi_20240287_en.pdf) | 1 November 2024 | 1 February 2024 |
 
 These are textual findings. No conclusion about validity, enforcement or later corrections follows from this check.
+
+## Additional checks
+
+Each check recognises a specific form of wording or a relationship in the export. A match can concern historical text, different groups, an amendment quoting another instrument, or an incomplete record. Inspect the source before treating a match as a drafting problem.
+
+### Stone results
+
+| Assertion | Queries | Failed |
+| --- | ---: | ---: |
+| Whole-year age range is nonempty | 1,159 | 1 |
+| Two distinct age bands in one text are disjoint | 621 | 45 |
+| Earliest permitted day is no later than the last | 24 | 0 |
+
+The age checks read selected phrases such as “aged 16 or over and under 20” as lower-inclusive and upper-exclusive. They skip recognised fractions and months, and compare valid bands within a single text. A failed overlap check gives a witness age. Eligibility conditions outside the phrase and the structure of source tables are not modelled. The deadline check handles paired numeric day limits before or after a shared event. Calendar exceptions and separate triggering events are outside its scope.
+
+### Text and metadata review
+
+| Pattern | Extracted records | Review rows | No provision index |
+| --- | ---: | ---: | ---: |
+| Explicit local references | 45,739 | 2,980 | 18,619 |
+| Definition lookups within those references | 461 | 57 | 153 |
+| Quoted definition aliases | 346 | 0 | — |
+| Simple duties and prohibitions | 94,873 | 0 | — |
+| Selected amendment effects | 139,817 | 51 | — |
+
+- References resolve the top-level number of a section of this Act, regulation of these Regulations or article of this Order. A missing target may reflect gaps in Lex. Subsection numbers are ignored. Definition lookups check the target's presence only. These counts overlap with the reference check.
+- A quoted alias such as “A” means “B” creates a directed edge. The scanner searches for paths back to the starting term within one instrument.
+- Opposed duties require the same actor and action in simple must or shall sentences within one instrument, with one negated. Different wording, conditions, exceptions and priority rules require further analysis.
+- Amendment pairs require the same amending instrument, target URL and provision label, with separate sources substituting and removing that target. Changes can be sequential, territorial or conditional. The export does not establish simultaneous effect.
 
 ## Reproduce
 
@@ -25,12 +54,15 @@ Use Python 3.14 with an English date locale and Stone at the revision below. On 
 ./run -m unittest
 ```
 
-The downloader caches about 1.46 GB and checks file sizes. Move data/ aside to start a new snapshot when the weekly manifest changes. Results may change. The scanner checks row counts against the manifest and writes the following local outputs under data/.
+The downloader caches about 2.07 GB and checks file sizes. Move data/ aside to start a new snapshot when the weekly manifest changes. Results may change. The scanner checks row counts against the manifest and writes the following local outputs under data/.
 
-- `coverage.parquet` lists distinct catalogue IDs with section counts and checked and flagged periods. Zero checked periods means unassessed.
+- `coverage.parquet` lists distinct catalogue IDs with section counts and checked and flagged periods. These columns cover only the original order period check.
 - `orders.csv` links each generated function key to its citation, dates, text and parent ID.
 - `orders.stone` contains the generated models. `checks.log` contains batch diagnostics, with line numbers local to each batch.
 - `findings.csv` lists reversed or empty periods confirmed by Stone. Findings are a successful scan outcome. Missing proofs, unknowns and unexpected errors stop the run.
+
+- `patterns.json` summarises the additional checks. `numeric.csv` maps Stone keys to source IDs, phrases, assertions and outcomes. Age rows also carry a text hash to distinguish reused IDs. `patterns.stone` and `patterns.log` contain the generated assertions and solver output.
+- `review.csv` lists textual candidates with supporting excerpts or amendment sources. `unindexed.csv` separates references for which no matching provision type was indexed. These files are independent of the original order findings.
 
 Contains public sector information from legislation.gov.uk via Lex licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
 

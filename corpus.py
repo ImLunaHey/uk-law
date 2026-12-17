@@ -1,4 +1,4 @@
-"""Audit Lex coverage and check explicit temporary order periods with Stone."""
+"""Verify Lex exports, check order dates and run additional pattern scans."""
 import csv
 from datetime import date
 import json
@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 import duckdb
+import patterns
 
 from download import DATA
 
@@ -85,7 +86,7 @@ def check(rows):
 def main():
     manifest = json.loads((DATA / "manifest.json").read_text())
     db = duckdb.connect(config={"threads": 4})
-    for name in ("legislation", "legislation_section"):
+    for name in ("legislation", "legislation_section", "amendment"):
         group = manifest["collections"][name]
         files = [str(DATA / f["name"]) for f in group["files"]]
         db.read_parquet(files).create_view(name)
@@ -131,6 +132,7 @@ def main():
         ) on coverage.id = parent
     ) to 'data/coverage.parquet' (format parquet)""")
     print(f"{queries} Stone queries, {proved} proved, {failed} failed")
+    patterns.scan(db, DATA, STONE)
 
 
 if __name__ == "__main__":

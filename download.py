@@ -1,4 +1,4 @@
-"""Cache the legislation and provision files from a single Lex export."""
+"""Cache legislation, provision and amendment files from one Lex export."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -39,7 +39,7 @@ def main():
     if index.exists() and json.loads(index.read_text()) != manifest:
         raise SystemExit("Lex export changed. Move data/ aside before refreshing.")
     index.write_text(json.dumps(manifest, indent=2))
-    files = [item for key in ("legislation", "legislation_section")
+    files = [item for key in ("legislation", "legislation_section", "amendment")
              for item in manifest["collections"][key]["files"]]
     with ThreadPoolExecutor(6) as pool:
         for count, _ in enumerate(pool.map(download, files), 1):
