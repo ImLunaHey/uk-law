@@ -1,0 +1,41 @@
+name: Conventional Commits
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  titles:
+    name: Conventional PR and commit titles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check PR title and every commit in the branch
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          pattern = re.compile(r"(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([^()\r\n]+\))?!?: \S.*")
+          commits = subprocess.check_output(
+              ["git", "log", "--format=%h %s", os.environ["BASE_SHA"] + ".." + os.environ["HEAD_SHA"]],
+              encoding="utf-8", errors="replace",
+          )
+          titles = [("PR", os.environ["PR_TITLE"])]
+          titles.extend(line.split(" ", 1) for line in commits.splitlines())
+          invalid = [label for label, title in titles if not pattern.fullmatch(title)]
+          if invalid:
+              sys.exit("Use Conventional Commits, e.g. feat(web): add date filter. Invalid titles for " + ", ".join(invalid))
+          PY

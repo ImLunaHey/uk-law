@@ -94,3 +94,9 @@ pnpm test
 ```
 
 Use `pnpm dev` for local development. The browser tests use the production build and optionally accept a Chromium executable via `CHROME_BIN`. To update the committed snapshot after a new scan, run `./run export_web.py` from the repository root and rebuild. CSV downloads include every row matching the current search and type filter. Source links use Lex identifiers, which can be incomplete for historical records.
+
+## Publishing and contributing
+
+[GitHub Pages](https://imlunahey.github.io/uk-law/) publishes the checked-in scan snapshot. Every push to `main` builds the Vite and React site, runs the Playwright tests, and deploys only `apps/web/dist` if the website checks pass. Pull requests run the same checks without publishing. To redeploy, run the Website workflow on `main`. The ChatGPT Sites copy is independently hosted.
+
+Use [Conventional Commits](https://www.conventionalcommits.org/) for the PR title and every commit title. For example, `feat(web): add a date filter` and `fix: handle incomplete references` are valid. The workflow accepts build, chore, ci, docs, feat, fix, perf, refactor, revert, style and test. Scope and the breaking-change marker are optional. Rebase to update your branch without introducing automatic merge titles.
