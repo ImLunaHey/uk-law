@@ -23,13 +23,65 @@ DAYS = (r'(?i)\bnot (earlier|less) than ([0-9]+)(?: days?)? (?:and|but) (?:endin
         r'not (later|more) than ([0-9]+) days? (after|before)\b')
 
 
-def extract(db, table, pattern, names, prefilter, content="text"):
-    # Only trusted, static table/column names enter SQL. Keep the exact matched text.
-    db.execute(f"""create temp table {table} as
-        select distinct legislation_id as parent, id as source, m.*
-        from (select legislation_id, id, unnest(regexp_extract_all({content}, ?, ?)) as m
-              from legislation_section where {prefilter})""",
-               [f"({pattern})", ["quote", *names]])
+def record(audit, pattern, parent, source, clause, context, reason, owner=None):
+    if audit is not None:
+        if context == "parent_legislation":
+            owner = parent
+        audit.writerow([parent, source, clause.strip(), context, reason, pattern, owner])
+
+
+def blocks(text):
+    # Lex can concatenate several separately headed provisions into one row.
+    replacement = False
+    for block in re.split(r"(?im)(?=^Section [^\n*]+\*\*)", text):
+        if block:
+            yield block, replacement
+            # A substitution can introduce a new heading in the export.
+            replacement = bool(AMENDMENT.search(block[-250:]))
+
+
+def contextual_matches(source, block, regex, replacement):
+    # Scan each heading and quotation once, even in very long schedules.
+    embedded = EMBEDDED.search(block)
+    last = depth = straight = 0
+    for match in regex.finditer(block):
+        pos = match.start()
+        depth += block.count("“", last, pos) - block.count("”", last, pos)
+        straight += block.count('"', last, pos)
+        last = pos
+        context, reason = clause_context(block, pos, embedded, depth > 0 or straight % 2)
+        if replacement:
+            context, reason = "amendment", "replacement provision after instruction"
+        elif context == "parent_legislation" and re.search(r"/annex(?:/|$)", source, re.I):
+            context, reason = "unknown_context", "annex without a confirmed owner"
+        yield match, context, reason
+
+
+def clause_context(block, pos, embedded, quoted):
+    if embedded and embedded.end() <= pos:
+        return "embedded_legislation", "separate instrument heading"
+    if AMENDMENT.search(block[max(0, pos - 250):pos]):
+        return "amendment", "substitution or insertion instruction"
+    if quoted:
+        return "unknown_context", "possible quotation"
+    return "parent_legislation", "local wording"
+
+
+def local_matches(db, pattern, expression, prefilter, audit):
+    # DuckDB preselects texts. Retain match offsets until ownership is known,
+    # even when the same words occur both inside and outside a quotation.
+    regex = re.compile(expression)
+    rows = db.execute(f"""select legislation_id, id, md5(text), text
+        from legislation_section where {prefilter} and regexp_matches(text, ?)""", [expression])
+    while batch := rows.fetchmany(250):
+        for parent, source, fingerprint, text in batch:
+            if pattern == "opposed_duties":
+                text = text.replace(". ", ".\n")
+            for block, replacement in blocks(text):
+                for match, context, reason in contextual_matches(source, block, regex, replacement):
+                    record(audit, pattern, parent, source, match[0], context, reason)
+                    if context == "parent_legislation":
+                        yield parent, source, fingerprint, match
 
 
 HEADING = re.compile(r"(?im)^Section [^\n*]+\*\*([^*\n]+)\*\*")
@@ -41,7 +93,7 @@ QUOTED = re.compile(r'“[^”]*”|"[^"]*"')
 REFERENCE = re.compile(f"({DEFINITION})?({LOCAL})", re.I)
 
 
-def reference_rows(db):
+def reference_rows(db, audit):
     titles = dict(db.execute("""
         select lower(title), min(id) from legislation
         where title is not null group by lower(title) having count(distinct id)=1
@@ -53,26 +105,36 @@ def reference_rows(db):
     while batch := rows.fetchmany(500):
         for parent, source, text in batch:
             # A schedule may amend several Acts. Stop carrying context at each heading.
-            for block in re.split(r"(?im)(?=^Section [^\n*]+\*\*)", text):
+            for block, replacement in blocks(text):
                 heading = HEADING.match(block)
                 amendments = list(AMENDED_ACT.finditer(block))
                 title = heading[1] if heading else ""
                 amendment_index = 0
                 quotes = list(QUOTED.finditer(block))
-                for ref in REFERENCE.finditer(block):
+                for ref, context, reason in contextual_matches(source, block, REFERENCE, replacement):
                     while amendment_index < len(amendments) and amendments[amendment_index].end() <= ref.start():
                         title = amendments[amendment_index][1]
                         amendment_index += 1
                     prefix, _, quote, kind, num, scope = ref.groups()
-                    owner = parent
-                    if any(q.start() < ref.start(3) < q.end() for q in quotes):
-                        # Quoted wording can belong to a different instrument.
+                    owner = parent if context == "parent_legislation" else None
+                    quoted = any(q.start() < ref.start(3) < q.end() for q in quotes)
+                    if context != "embedded_legislation" and (quoted or context == "amendment"):
                         owner = titles.get(title.strip().lower()) if scope.lower() == "this act" else None
+                        if owner:
+                            context, reason = "amendment", "unique target Act"
+                        else:
+                            context, reason = "unknown_context", "unresolved amendment or quotation"
+                    elif owner and parent_form(parent) and parent_form(parent) != scope.lower().split()[-1]:
+                        context, reason = "unknown_context", "reference type conflicts with parent"
+                        owner = None
+                    record(audit, "refs", parent, source, quote, context, reason, owner)
+                    if prefix:
+                        record(audit, "definitions", parent, source, ref[0], context, reason, owner)
                     yield owner, source, quote, kind, num, scope, ref[0] if prefix else None
 
 
-def references(db):
-    records = list(reference_rows(db))
+def references(db, audit=None):
+    records = list(reference_rows(db, audit))
     columns = list(map(list, zip(*records))) if records else [[] for _ in range(7)]
     db.execute("""create temp table refs as
         select distinct unnest(?::varchar[]) as parent, unnest(?::varchar[]) as source,
@@ -118,31 +180,43 @@ def cycles(edges):
                 pending.extend((child, path + [child]) for child in sorted(graph[node]))
 
 
-def textual(db):
-    yield from references(db)
-    extract(db, "aliases", ALIAS, ["term", "other"], "text like '% means %'")
-    grouped = defaultdict(list)
-    for parent, term, other, source, quote in db.execute(
-            "select parent, lower(term), lower(other), source, quote from aliases order by all").fetchall():
-        grouped[parent].append((term, other, source, quote))
+def textual(db, audit=None):
+    yield from references(db, audit)
+    grouped = defaultdict(set)
+    for parent, source, _, match in local_matches(db, "alias_cycle", ALIAS, "text like '% means %'", audit):
+        grouped[parent].add((match[1].lower(), match[2].lower(), source, match[0]))
     yield "alias_cycle", sum(map(len, grouped.values())), [
-        hit for group in grouped.values() for hit in cycles(group)]
+        hit for parent in sorted(grouped) for hit in cycles(sorted(grouped[parent]))]
 
-    extract(db, "duties", DUTY, ["actor", "modal", "negative", "action"],
-            "regexp_matches(text, ' (must|shall) ', 'i')", "replace(text, '. ', '.' || chr(10))")
-    pairs = db.execute("""select distinct a.source, trim(a.quote), b.source, trim(b.quote)
-        from duties a join duties b on a.parent=b.parent and lower(a.actor)=lower(b.actor)
-        and lower(a.action)=lower(b.action) where coalesce(a.negative,'')='' and b.negative<>''
-        order by all""").fetchall()
-    yield "opposed_duties", db.execute("select count(*) from duties").fetchone()[0], pairs
+    duties = defaultdict(lambda: (set(), set()))
+    for parent, source, _, match in local_matches(
+            db, "opposed_duties", DUTY, "regexp_matches(text, ' (must|shall) ', 'i')", audit):
+        actor, _, negative, action = match.groups()
+        pair = duties[parent, actor.lower(), action.lower()]
+        pair[bool(negative)].add((source, match[0].strip()))
+    pairs = sorted({(*yes, *no) for positive, negative in duties.values()
+                    for yes in positive for no in negative})
+    yield "opposed_duties", sum(len(a) + len(b) for a, b in duties.values()), pairs
 
-    db.execute("""create temp table edits as
-        select distinct replace(changed_provision_url,'http:', 'https:') as target,
-               changed_provision as label, replace(affecting_provision_url,'http:', 'https:') as source,
-               affecting_legislation as instrument, type_of_effect as effect
-        from amendment where type_of_effect in ('repealed','revoked','omitted','substituted')
-        and changed_provision_url is not null and affecting_provision_url is not null
-        and starts_with(replace(changed_provision_url,'http:', 'https:'), replace(changed_url,'http:', 'https:') || '/')""")
+    db.execute("""create temp table effects as
+        with normalized as (
+            select distinct replace(changed_provision_url,'http:', 'https:') as target,
+                changed_provision as label, replace(affecting_provision_url,'http:', 'https:') as source,
+                replace(affecting_url,'http:', 'https:') as instrument, type_of_effect as effect,
+                replace(changed_url,'http:', 'https:') as changed
+            from amendment where type_of_effect in ('repealed','revoked','omitted','substituted')
+            and changed_provision_url is not null and affecting_provision_url is not null)
+        select *, starts_with(source, instrument || '/') and starts_with(target, changed || '/') as scoped
+        from normalized""")
+    if audit is not None:
+        effects = db.execute("select instrument, source, effect, target, changed, scoped from effects")
+        while batch := effects.fetchmany(1000):
+            for instrument, source, effect, target, changed, scoped in batch:
+                record(audit, "competing_edits", instrument, source, f"{effect} {target}",
+                       "amendment" if scoped else "unknown_context",
+                       "verified provision URLs" if scoped else "unresolved provision URLs",
+                       changed if scoped else None)
+    db.execute("create temp view edits as select * from effects where scoped")
     hits = db.execute("""select a.target, a.label || ' ' || a.effect, a.source, b.effect, b.source
         from edits a join edits b using(target,instrument,label)
         where a.effect='substituted' and b.effect<>'substituted' and a.source<>b.source
@@ -177,62 +251,61 @@ def literal(day):
     return f"date({day.year}, {day.month}, {day.day})"
 
 
-def date_ranges(db):
-    matches = db.execute("""
-        select legislation_id, id, text from legislation_section
-        where regexp_matches(text, '(from|beginning on|starting on|commencing on) (the )?[0-9]', 'i')
-        order by legislation_id, id, text
-    """)
+def date_ranges(db, audit=None):
     seen = set()
-    while batch := matches.fetchmany(1000):
-        for parent, source, text in batch:
-            for match in PERIOD_TEXT.finditer(text):
-                try:
-                    first = parse_date(match.groups()[:3])
-                    last = parse_date(match.groups()[3:])
-                except ValueError:
-                    continue
-                key = (parent, source, first, last)
-                if key not in seen:
-                    seen.add(key)
-                    yield ("date_range", parent, source, "", match[0], "", "",
-                           f"{literal(first)} <= {literal(last)}")
+    prefilter = "regexp_matches(text, '(from|beginning on|starting on|commencing on) (the )?[0-9]', 'i')"
+    for parent, source, _, match in local_matches(db, "date_range", PERIOD_TEXT.pattern, prefilter, audit):
+        try:
+            first = parse_date(match.groups()[:3])
+            last = parse_date(match.groups()[3:])
+        except ValueError:
+            continue
+        key = (parent, source, first, last)
+        if key not in seen:
+            seen.add(key)
+            yield ("date_range", parent, source, "", match[0], "", "",
+                   f"{literal(first)} <= {literal(last)}")
 
 
-# These rules only govern assertions comparing a clause to its parent metadata.
 # The result of the date comparison is deliberately unavailable to the classifier.
 INSTRUMENT = re.compile(r"\b(?:this|these)\s+([a-z]+)", re.I)
 EMBEDDED = re.compile(
-    r"\b(?:draft|proposal for|text of the|reproduction of the)\s+(?:a\s+)?"
+    r"(?m)^[ \t]*(?:ANNEX\s+)?(?:draft|proposal for|text of the|reproduction of the)\s+(?:a\s+)?"
     r"(?:decision|regulation|directive|act|order)\b|\bfederal act on\b|"
     r"\b(?:nationalrat|parliament of [\w ]+) has decreed\b", re.I)
 AMENDMENT = re.compile(
-    r"\b(?:substitute|insert|replace(?:d by)?|substituted by|inserted)\s*"
+    r"\b(?:substitute|insert|replace(?:d by)?|substituted(?: by)?|inserted)\s*"
     r"(?:the following(?: (?:section|article|paragraph|regulation))?)?\s*[:—–-]?\s*[“\"]?\s*$", re.I)
 
 
 def title_words(value):
-    return re.findall(r"[a-z0-9]+", re.sub(r"^(?:the|a)\s+", "", value.lower().strip()))
+    value = re.sub(r"(?<=\d)\s*mph\b", " mph", value.lower().strip())
+    return re.findall(r"[a-z0-9]+", re.sub(r"^(?:the|a)\s+", "", value))
+
+
+def parent_form(parent):
+    family = parent.split("/id/")[-1].split("/")[0]
+    return {"eudn": "decision", "eur": "regulation", "eudr": "directive",
+            "ukpga": "act", "ukla": "act", "asp": "act", "asc": "act",
+            "nia": "act", "anaw": "act"}.get(family)
 
 
 def classify(parent, source, text, match, title, year):
     before = text[:match.start()]
-    if AMENDMENT.search(before[-250:]):
-        return "amendment", "substitution or insertion instruction"
-    if EMBEDDED.search(before):
-        return "embedded_legislation", "separate instrument heading"
+    headings = list(HEADING.finditer(before))
+    if headings and AMENDMENT.search(before[:headings[-1].start()][-250:]):
+        return "amendment", "replacement provision after instruction"
+    quoted = before.count("“") > before.count("”") or before.count('"') % 2
+    context, reason = clause_context(text, match.start(), EMBEDDED.search(before), quoted)
+    if context != "parent_legislation":
+        return context, reason
     if match["cited"] and year and int(match["cited"]) != year:
         return "embedded_legislation", "citation year differs from parent"
     form = INSTRUMENT.search(match[0])[1].lower().rstrip("s")
-    family = parent.split("/id/")[-1].split("/")[0]
-    expected = {"eudn": "decision", "eur": "regulation", "eudr": "directive",
-                "ukpga": "act", "ukla": "act", "asp": "act", "asc": "act",
-                "nia": "act", "anaw": "act"}.get(family)
+    expected = parent_form(parent)
     if expected and form != expected:
         return "embedded_legislation", "instrument type differs from parent"
     # An amending instrument's own commencement is still a parent clause.
-    if before.count("“") > before.count("”") or before.count('"') % 2:
-        return "unknown_context", "possible quotation"
     named = re.search(r"may be cited as\s+", match[0], re.I) if match["cited"] else None
     identified = False
     if title and named:
@@ -276,8 +349,7 @@ def commencement(db, audit=None):
     for parent, source, text, made, year, title in clauses.fetchall():
         for match in COMMENCEMENT.finditer(text):
             context, reason = classify(parent, source, text, match, title, year)
-            if audit is not None:
-                audit.writerow([parent, source, match[0].strip(), context, reason])
+            record(audit, "commencement", parent, source, match[0], context, reason)
             if context != "parent_legislation":
                 continue
             try:
@@ -300,28 +372,24 @@ def commencement(db, audit=None):
             yield name, parent, source, "", match[0].strip(), f"Lex document date: {label}", "", expr
 
 
-def numeric(db):
-    # Many historic records reuse the parent ID for multiple section rows.
-    # Keep comparisons inside the same source text, even with a reused ID.
-    db.execute("""create temp table ages as
-        select distinct legislation_id as parent, id as source, fingerprint, m.*
-        from (select legislation_id, id, md5(text) as fingerprint,
-                     unnest(regexp_extract_all(text, ?, ['quote','lo','hi','fraction'])) as m
-              from legislation_section where regexp_matches(text, 'age', 'i'))""", [f"({AGE})"])
-    extract(db, "days", DAYS, ["first_word", "lo", "second_word", "hi", "direction"], "regexp_matches(text,'not .*than [0-9]','i')")
+def numeric(db, audit=None):
     groups = defaultdict(dict)
-    for parent, source, fingerprint, quote, lo, hi in db.execute(
-            "select * exclude(fraction) from ages where coalesce(fraction,'')='' order by all").fetchall():
-        groups[parent, source, fingerprint][int(lo), int(hi)] = quote
-    for (parent, source, fingerprint), bands in groups.items():
+    for parent, source, fingerprint, match in local_matches(
+            db, "age_bounds", AGE, "regexp_matches(text, 'age', 'i')", audit):
+        if not match[3]:
+            groups[parent, source, fingerprint][int(match[1]), int(match[2])] = match[0]
+    for (parent, source, fingerprint), bands in sorted(groups.items()):
+        bands = dict(sorted(bands.items()))
         for (lo, hi), quote in bands.items():
             yield "age_bounds", parent, source, fingerprint, quote, "", "", f"{lo} < {hi}"
         for ((a, b), left), ((c, d), right) in combinations(bands.items(), 2):
             if a < b and c < d:
                 yield ("age_overlap", parent, source, fingerprint, left, right, "age: Int",
                        f"not (age >= {a} and age < {b} and age >= {c} and age < {d})")
-    for parent, source, quote, first, low, second, high, direction in db.execute(
-            "select * from days order by all").fetchall():
+    days = {(parent, source, match[0], *match.groups())
+            for parent, source, _, match in local_matches(
+                db, "deadline", DAYS, "regexp_matches(text,'not .*than [0-9]','i')", audit)}
+    for parent, source, quote, first, low, second, high, direction in sorted(days):
         if (first.lower(), second.lower()) not in {("earlier", "later"), ("less", "more")}:
             continue
         if first.lower() == "earlier" and direction.lower() == "before":
@@ -349,14 +417,22 @@ def solve(stone, folder, models):
     return failed
 
 
-def scan(db, folder, stone):
+def scan(db, folder, stone, orders=()):
+    with (folder / "contexts.csv").open("w") as out:
+        audit = csv.writer(out)
+        audit.writerow(["legislation_id", "source", "clause", "context", "reason", "pattern", "owner"])
+        audit.writerows(orders)
+        return scan_patterns(db, folder, stone, audit)
+
+
+def scan_patterns(db, folder, stone, audit):
     stats = {}
     with (folder / "review.csv").open("w") as out, (folder / "unindexed.csv").open("w") as skipped:
         missing = csv.writer(skipped)
         missing.writerow(["pattern", "source", "evidence", "target"])
         writer = csv.writer(out)
         writer.writerow(["pattern", "source", "evidence", "related", "detail", "other_source"])
-        for name, total, hits in textual(db):
+        for name, total, hits in textual(db, audit):
             unindexed = 0
             for hit in hits:
                 if name in ("refs", "definitions") and hit[3] == "no index for this provision type":
@@ -371,12 +447,9 @@ def scan(db, folder, stone):
 
     for name in ("age_bounds", "age_overlap", "deadline", "commencement", "commencement_year", "date_range"):
         stats[name] = {"queries": 0, "failed": 0}
-    rows = list(numeric(db))
-    with (folder / "contexts.csv").open("w") as out:
-        audit = csv.writer(out)
-        audit.writerow(["legislation_id", "source", "clause", "context", "reason"])
-        rows.extend(commencement(db, audit))
-    rows.extend(date_ranges(db))
+    rows = list(numeric(db, audit))
+    rows.extend(commencement(db, audit))
+    rows.extend(sorted(date_ranges(db, audit)))
     models = [f"@check\ndef p_{i}({args}):\n    assert {expr}\n\n"
               for i, (*_, args, expr) in enumerate(rows)]
     (folder / "patterns.stone").write_text("".join(models))

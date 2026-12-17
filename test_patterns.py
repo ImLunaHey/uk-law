@@ -16,7 +16,7 @@ class PatternTests(unittest.TestCase):
         self.db.execute("""create table legislation_section(legislation_id varchar, id varchar, text varchar);
             create table legislation(id varchar, enactment_date varchar, year integer, title varchar);
             create table amendment(changed_url varchar, changed_provision_url varchar,
-            changed_provision varchar, affecting_legislation varchar,
+            changed_provision varchar, affecting_url varchar,
             affecting_provision_url varchar, type_of_effect varchar)""")
 
     def add(self, text, number=1, act="A"):
@@ -31,10 +31,10 @@ class PatternTests(unittest.TestCase):
         self.add('The board shall publish the report.', 8, 'B')
         self.add('“cat” means “rat”.', 9, 'B')
         self.db.execute("""insert into amendment values
-            ('http://a','http://a/schedule/1','para. 1','x','http://x/1','substituted'),
-            ('http://a','https://a/schedule/1','para. 1','x','http://x/2','omitted'),
-            ('http://a','http://a/schedule/1','para. 2','x','http://x/3','omitted'),
-            ('http://a','http://a/schedule/1','para. 1','y','http://y/1','revoked')""")
+            ('http://a','http://a/schedule/1','para. 1','http://x','http://x/1','substituted'),
+            ('http://a','https://a/schedule/1','para. 1','http://x','http://x/2','omitted'),
+            ('http://a','http://a/schedule/1','para. 2','http://x','http://x/3','omitted'),
+            ('http://a','http://a/schedule/1','para. 1','http://y','http://y/1','revoked')""")
         cases = {name: hits for name, _, hits in patterns.textual(self.db)}
         self.assertEqual(len(cases["alias_cycle"]), 2)
         self.assertEqual([r[2] for r in cases["refs"]], ["A/section/8"])
@@ -161,3 +161,61 @@ class PatternTests(unittest.TestCase):
             with self.subTest(title=title):
                 context, _ = patterns.classify('A', 'A/article/1', text, match, title, 2024)
                 self.assertEqual(context, expected)
+
+    def test_replacement_heading_is_not_parent_text(self):
+        self.add('Aged 18 and under 25.\n'
+                 '“cat” means “dog”.\nThe board must publish the report.\n'
+                 'For regulation 75 there shall be substituted the following—\n'
+                 'Section 75) **Interpretation**\n'
+                 'Aged 18 and under 26. Aged 30 and under 25.\n'
+                 '“dog” means “cat”.\nThe board must not publish the report.\n'
+                 'Not earlier than 5 days and not later than 2 days after registration.\n'
+                 'Period from 1 June 2024 to 1 May 2024.\n'
+                 'This Order comes into force on 1 June 2023.\n'
+                 '“fee” has the meaning given by section 99 of this Act.\n'
+                 'Section 9) **Further provisions**\n'
+                 'Aged 30 and under 35. See section 10 of this Act.')
+        self.db.execute("insert into legislation values ('A', '2024-01-01', 2024, 'Test Order 2024')")
+        with tempfile.TemporaryDirectory() as tmp:
+            stats = patterns.scan(self.db, Path(tmp), STONE)
+            self.assertEqual(stats["age_bounds"], {"queries": 2, "failed": 0})
+            self.assertEqual(stats["age_overlap"], {"queries": 1, "failed": 0})
+            for key in ("deadline", "date_range", "commencement"):
+                self.assertEqual(stats[key]["queries"], 0)
+            for key in ("alias_cycle", "opposed_duties"):
+                self.assertEqual(stats[key], {"extracted": 1, "review": 0})
+            self.assertEqual(stats["refs"], {"extracted": 2, "review": 1, "unindexed": 1})
+            self.assertEqual(stats["definitions"]["unindexed"], 1)
+            with (Path(tmp) / "contexts.csv").open() as f:
+                rows = list(csv.DictReader(f))
+            replacement = {r["pattern"] for r in rows if r["context"] == "amendment"}
+            self.assertTrue({"age_bounds", "date_range", "deadline", "alias_cycle",
+                             "opposed_duties", "commencement"} <= replacement)
+
+    def test_embedded_and_quoted_matches_do_not_suppress_parent(self):
+        self.add('“Aged 18 and under 21.” Aged 18 and under 21.\n'
+                 'DRAFT DECISION\nAged 19 and under 22. See section 5 of this Act.')
+        self.add('See article 7 of this Order.', act='ukpga/2000/1')
+        with tempfile.TemporaryDirectory() as tmp:
+            stats = patterns.scan(self.db, Path(tmp), STONE)
+            self.assertEqual(stats["age_bounds"]["queries"], 1)
+            self.assertEqual(stats["age_overlap"]["queries"], 0)
+            self.assertEqual(stats["refs"]["unindexed"], 2)
+            with (Path(tmp) / "contexts.csv").open() as f:
+                self.assertEqual({row["context"] for row in csv.DictReader(f)},
+                                 {"parent_legislation", "embedded_legislation", "unknown_context"})
+
+    def test_edit_provisions_must_belong_to_both_instruments(self):
+        self.db.execute("""insert into amendment values
+            ('http://a','http://a/1','s. 1','http://x','http://x/1','substituted'),
+            ('http://a','http://a/1','s. 1','http://x','http://xx/2','omitted'),
+            ('http://b','http://a/1','s. 1','http://x','http://x/3','revoked')""")
+        with tempfile.TemporaryDirectory() as tmp:
+            stats = patterns.scan(self.db, Path(tmp), STONE)
+            self.assertEqual(stats["competing_edits"], {"extracted": 1, "review": 0})
+            with (Path(tmp) / "contexts.csv").open() as f:
+                self.assertEqual(sorted(r["owner"] for r in csv.DictReader(f)), ["", "", "https://a"])
+
+    def test_speed_limit_spacing_in_order_titles(self):
+        self.assertEqual(patterns.title_words("The Road (40mph) Order 2011"),
+                         patterns.title_words("Road (40 mph) Order 2011"))

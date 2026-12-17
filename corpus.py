@@ -104,12 +104,22 @@ def main():
         from docs left join sections on docs.id = sections.legislation_id""")
     count, available = db.execute("select count(*), count(*) filter(where with_text>0) from coverage").fetchone()
     rows = []
-    candidates = db.execute("""select distinct id, text, legislation_id from legislation_section
-        where text like '%ceases%effect%' and text like '%comes%force%' order by id, text, legislation_id""")
-    for identifier, text, parent in candidates.fetchall():
+    order_audit = []
+    candidates = db.execute("""select distinct s.id, text, legislation_id, c.title, c.yr
+        from legislation_section s join coverage c on c.id=s.legislation_id
+        where text like '%ceases%effect%' and text like '%comes%force%' order by s.id, text, legislation_id""")
+    for identifier, text, parent, title, year in candidates.fetchall():
         dates = period(text)
         source = IDENTIFIER.fullmatch(identifier or "")
         if dates and source:
+            clause = " ".join(text.split())
+            match = patterns.COMMENCEMENT.match(clause)
+            context, reason = (patterns.classify(parent, identifier, clause, match, title, year)
+                               if match else ("unknown_context", "unrecognised order citation"))
+            owner = parent if context == "parent_legislation" else None
+            order_audit.append([parent, identifier, clause, context, reason, "period", owner])
+            if owner is None:
+                continue
             rows.append((len(rows), source[1], *dates, text, parent))
     if not rows:
         raise ValueError("No periods recognised")
@@ -123,7 +133,7 @@ def main():
     queries, proved, failed = check(rows)
     db.execute("create temp table checked(parent varchar, flagged boolean)")
     db.executemany("insert into checked values (?, ?)", [(r[5], r[2] >= r[3]) for r in rows])
-    patterns.scan(db, DATA, STONE)
+    patterns.scan(db, DATA, STONE, order_audit)
     db.read_csv(str(DATA / "numeric.csv"), all_varchar=True).create_view("numeric_results")
     db.execute("""copy (
         select coverage.*, coalesce(periods,0) as checked_periods,

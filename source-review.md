@@ -23,8 +23,16 @@ The published XML also contains the earlier years extracted for [WSI 2016/417](h
 
 The scanned year in [SI 1986/822](https://www.legislation.gov.uk/uksi/1986/822/pdfs/uksi_19860822_en.pdf) is unclear. Treat the extracted 1936 date as unverified. None of these observations determines legal effect or accounts for later corrections.
 
-## Effect on the scan
+## Initial commencement scan at `4517bde`
 
 Of 89,108 candidate clauses, the classifier assigned 87,824 to the parent, 421 to embedded legislation, 4 to amendment instructions and 859 to uncertain context. These counts precede date validation and deduplication.
 
 Compared with revision `38ae279`, the scan dropped 481 passing comparisons and 30 failing comparisons and added one passing schedule comparison. The number of commencement flags fell from 48 to 18. Exclusion signals insufficient evidence for a parent comparison. It does not establish that every excluded flag was a false positive.
+
+## Extending the review to other checks
+
+In [SI 1997/2863, regulation 8](https://www.legislation.gov.uk/uksi/1997/2863/made/data.xml), replacement wording for regulation 75 of the Jobseeker’s Allowance Regulations describes different programmes with upper age limits of 25 and 26. The previous check compared the two bands as if they were competing categories in the amending instrument. The export starts a fresh heading after the substitution instruction. Carrying that instruction into the replacement provision excludes both inputs from the parent comparison.
+
+Of the original 1,073 order periods, the catalogue title for SSI 2017/185 repeats a truncated phrase. Its identity remains uncertain. The title for SSI 2011/398 differs in the spacing of “40 mph”, which the scanner now normalizes. Both previously flagged reversed order periods remain in the report.
+
+Relative to the initial commencement scan, the report has 857 fewer missing-reference rows, 14 fewer definition rows and three fewer age-overlap rows. Definition rows can overlap reference rows. The number of Stone queries fell from 84,184 to 83,422, including both passing and failing checks. The 1,860 remaining rows are review candidates. Excluded rows have not all been individually verified.

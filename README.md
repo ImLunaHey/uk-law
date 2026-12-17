@@ -4,13 +4,13 @@
 
 The [Lex export](https://lex.lab.i.ai.gov.uk/) supplied 220,109 legislation rows, 1,935,268 section rows and 2,628,441 amendment rows across 630 files. Of 219,832 distinct legislation IDs, 172,911 had linked nonblank text. Some section IDs repeat. The export includes historical and EU material and lacks section files for 1996 and 2000–2004. It cannot establish current legal effect or complete coverage of UK law.
 
-Stone checked one or more clauses in 74,931 of the 172,911 catalogue documents with linked text (43.3%). Excluding documents reached solely through a year comparison leaves 39,498 (22.8%). The same catalogue and linked-text restriction gives 1,723 documents for the original checks. One additional historical ID in the original 1,724 was outside that denominator.
+Stone checked one or more clauses in 74,691 of the 172,911 catalogue documents with linked text (43.2%). Excluding documents reached solely through a year comparison leaves 39,220 (22.7%). The same catalogue and linked-text restriction gives 1,723 documents for the original checks. One additional historical ID in the original 1,724 was outside that denominator.
 
-There are 97,980 documents with text but no Stone check, plus 46,921 catalogue IDs without linked text. Use the coverage file to prioritise unmodelled provisions by instrument type. Reaching every document would require filling source gaps and checking at least one meaningful clause in every remaining record. Measuring full provision coverage would also require a versioned provision inventory, independently reviewed rule translations, and explicit handling of definitions, amendments, jurisdiction, exceptions and discretion.
+There are 98,220 documents with text but no Stone check, plus 46,921 catalogue IDs without linked text. Use the coverage file to prioritise unmodelled provisions by instrument type. Reaching every document would require filling source gaps and checking at least one meaningful clause in every remaining record. Measuring full provision coverage would also require a versioned provision inventory, independently reviewed rule translations, and explicit handling of definitions, amendments, jurisdiction, exceptions and discretion.
 
-The original date check recognises one whole-clause form for orders with explicit commencement and cessation dates. It interprets the start as inclusive and the end as exclusive, ignoring amendments and other provisions. It passes the original date order to Stone, which checks that the period is nonempty and that the rule can apply. Independent batches contain up to 100 orders each.
+The original date check recognises one whole-clause form for orders with explicit commencement and cessation dates. It interprets the start as inclusive and the end as exclusive, checking the order citation against the catalogue before modelling the dates. It passes the original date order to Stone, which checks that the period is nonempty and that the rule can apply. Independent batches contain up to 100 orders each.
 
-Of 1,073 matched orders, 1,071 passed. Stone proved 5,361 queries and failed four, with none unknown. Each of the following orders failed both the ordering and reachability checks. Article 1 in each published PDF confirms the dates.
+Of 1,072 matched orders, 1,070 passed. Stone proved 5,356 queries and failed four, with none unknown. Each of the following orders failed both the ordering and reachability checks. Article 1 in each published PDF confirms the dates.
 
 | Order | Commencement | Cessation |
 | --- | --- | --- |
@@ -23,16 +23,22 @@ These are textual findings. No conclusion about validity, enforcement or later c
 
 Each check recognises a specific form of wording or a relationship in the export. A match can concern historical text, different groups, an amendment quoting another instrument, or an incomplete record. Inspect the source before treating a match as a drafting problem.
 
+### How context affects the checks
+
+The scanner classifies wording before combining matches or generating assertions. A substitution or insertion can introduce a separately headed replacement provision. The scanner carries that instruction into the next heading and resets at the following one. Ordinary schedules remain eligible. Unidentified annex text, apparent quotations, replacement provisions and separate instrument headings are excluded from parent comparisons. Quoted terms in an alias definition are part of the match itself. Only the surrounding text determines whether the definition is quoted.
+
+Reference and definition checks can follow a uniquely identified target Act. Unresolved references are recorded separately. For structured amendment records, the scanner verifies that each provision URL belongs to its recorded instrument before pairing edits. These checks cannot recover all missing context from flattened text.
+
 ### Stone results
 
 | Assertion | Queries | Failed |
 | --- | ---: | ---: |
-| Stated start is on or after the recorded making or enactment date | 37,588 | 14 |
+| Stated start is on or after the recorded making or enactment date | 37,594 | 14 |
 | Stated start year is at least the catalogue year when the full date is missing | 35,949 | 4 |
-| Explicit period ends on or after its start | 3,478 | 0 |
-| Whole-year age range is nonempty | 1,159 | 1 |
-| Two distinct age bands in one text are disjoint | 621 | 45 |
-| Earliest permitted day is no later than the last | 24 | 0 |
+| Explicit period ends on or after its start | 2,916 | 0 |
+| Whole-year age range is nonempty | 1,003 | 1 |
+| Two distinct age bands in one text are disjoint | 578 | 42 |
+| Earliest permitted day is no later than the last | 22 | 0 |
 
 Before comparing a start date with parent metadata, the scanner classifies each matched clause. Only `parent_legislation` proceeds to Stone. The scanner flags separate instrument headings and conflicting citation years or instrument types as `embedded_legislation`, explicit insertion or substitution instructions as `amendment`, and ambiguous quotes or conflicting titles as `unknown_context`. An amending order can still set its own start. Annexes and schedules require a matching parent title. Outside attachments, the title heuristic allows minor differences with at least 80% shared distinct words relative to the longer word set and matching numbers. A truncated final year can be completed when the rest of the title and the catalogue year agree.
 
@@ -46,11 +52,11 @@ The age checks read selected phrases such as “aged 16 or over and under 20” 
 
 | Pattern | Extracted records | Review rows | Unindexed or ambiguous |
 | --- | ---: | ---: | ---: |
-| Explicit local references | 46,054 | 2,560 | 19,683 |
-| Definition lookups within those references | 461 | 57 | 153 |
-| Quoted definition aliases | 346 | 0 | — |
-| Simple duties and prohibitions | 94,873 | 0 | — |
-| Selected amendment effects | 139,817 | 51 | — |
+| Explicit local references | 46,176 | 1,703 | 21,670 |
+| Definition lookups within those references | 461 | 43 | 178 |
+| Quoted definition aliases | 304 | 0 | — |
+| Simple duties and prohibitions | 84,594 | 0 | — |
+| Selected amendment effects | 139,163 | 51 | — |
 
 - References resolve the top-level number of a section of this Act, regulation of these Regulations or article of this Order. Quoted wording is scoped to a uniquely matched Act named in the amendment instructions or heading when possible. Ambiguous quotations go to the unindexed list. This is a heuristic and does not resolve every amendment. A missing target may reflect gaps in Lex. Subsection numbers are ignored. Definition lookups check the target's presence only. These counts overlap with the reference check.
 - A quoted alias such as “A” means “B” creates a directed edge. The scanner searches for paths back to the starting term within one instrument.
@@ -74,7 +80,7 @@ The downloader caches about 2.07 GB and checks file sizes. Move data/ aside to s
 - `orders.stone` contains the generated models. `checks.log` contains batch diagnostics, with line numbers local to each batch.
 - `findings.csv` lists reversed or empty periods confirmed by Stone. Findings are a successful scan outcome. Missing proofs, unknowns and unexpected errors stop the run.
 
-- `contexts.csv` records each matched commencement clause, its parent and source IDs, context and reason before date validation and deduplication. Counts here can exceed the number of Stone checks.
+- `contexts.csv` records candidate wording and amendment records with the pattern, parent, source, inferred context, reason and resolved owner where available. For edits, the owner is the changed instrument. Age comparisons, duty pairs and alias cycles reuse their individual input classifications. These counts precede pairing, date validation and deduplication of checks.
 - `patterns.json` summarises the additional checks. `numeric.csv` maps Stone keys to source IDs, phrases, assertions and outcomes. Age rows also carry a text hash to distinguish reused IDs. `patterns.stone` and `patterns.log` contain the generated assertions and solver output.
 - `review.csv` lists textual candidates with supporting excerpts or amendment sources. `unindexed.csv` separates references without an indexed provision type or identifiable target document. These files are independent of the original order findings.
 

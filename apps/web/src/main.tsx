@@ -311,8 +311,11 @@ function Method() {
       </p>
       <p>
         <a href="https://github.com/remorses/stone-lang">Stone</a> checks dates, whole-year age
-        ranges and deadlines. The other checks compare references, wording and amendment records. A
-        finding is a prompt to inspect the source. It does not establish a legal error.
+        ranges and deadlines. We exclude apparent quotations, replacement provisions and embedded
+        laws from comparisons within the parent document. Where an amendment clearly names the
+        target Act, we check its references against that Act. For competing edits we verify both
+        provision links against their recorded instruments. These rules can miss context. Each
+        finding needs source review.
       </p>
       <table>
         <thead>
