@@ -2,7 +2,9 @@
 
 ## Bulk scan on 13 December 2026 data
 
-The [Lex export](https://lex.lab.i.ai.gov.uk/) supplied 220,109 legislation rows 1,935,268 section rows and 2,628,441 amendment rows across 630 files. Of 219,832 distinct legislation IDs, 172,911 had linked nonblank text. Some section IDs repeat. The export includes historical and EU material and lacks section files for 1996 and 2000–2004. It cannot establish current legal effect or complete coverage of UK law.
+The [Lex export](https://lex.lab.i.ai.gov.uk/) supplied 220,109 legislation rows, 1,935,268 section rows and 2,628,441 amendment rows across 630 files. Of 219,832 distinct legislation IDs, 172,911 had linked nonblank text. Some section IDs repeat. The export includes historical and EU material and lacks section files for 1996 and 2000–2004. It cannot establish current legal effect or complete coverage of UK law.
+
+Stone checked one or more clauses in 64,839 of the 172,911 catalogue documents with linked text (37.5%). Excluding documents reached solely through a year comparison leaves 32,280 (18.7%). The same catalogue and linked-text restriction gives 1,723 documents for the original checks. One additional historical ID in the original 1,724 was outside that denominator.
 
 The original date check recognises one whole-clause form for orders with explicit commencement and cessation dates. It interprets the start as inclusive and the end as exclusive, ignoring amendments and other provisions. It passes the original date order to Stone, which checks that the period is nonempty and that the rule can apply. Independent batches contain up to 100 orders each.
 
@@ -23,9 +25,13 @@ Each check recognises a specific form of wording or a relationship in the export
 
 | Assertion | Queries | Failed |
 | --- | ---: | ---: |
+| Stated start is on or after the recorded making or enactment date | 31,681 | 5 |
+| Stated start year is at least the catalogue year when the full date is missing | 32,672 | 3 |
 | Whole-year age range is nonempty | 1,159 | 1 |
 | Two distinct age bands in one text are disjoint | 621 | 45 |
 | Earliest permitted day is no later than the last | 24 | 0 |
+
+The commencement checks match direct statements about an instrument’s own start, including “come into operation”. They skip schedules, conflicting catalogue metadata, mismatched citation years, invalid calendar dates and explicit deemed commencement. Repeated dates within one instrument are checked once. A year-only check cannot detect a reversed date within that year. Earlier dates may reflect retrospective effect or source errors. The eight flagged comparisons need review.
 
 The age checks read selected phrases such as “aged 16 or over and under 20” as lower-inclusive and upper-exclusive. They skip recognised fractions and months, and compare valid bands within a single text. A failed overlap check gives a witness age. Eligibility conditions outside the phrase and the structure of source tables are not modelled. The deadline check handles paired numeric day limits before or after a shared event. Calendar exceptions and separate triggering events are outside its scope.
 
@@ -56,7 +62,7 @@ Use Python 3.14 with an English date locale and [Stone v0.1.0](https://github.co
 
 The downloader caches about 2.07 GB and checks file sizes. Move data/ aside to start a new snapshot when the weekly manifest changes. Results may change. The scanner checks row counts against the manifest and writes the following local outputs under data/.
 
-- `coverage.parquet` lists distinct catalogue IDs with section counts and checked and flagged periods. These columns cover only the original order period check.
+- `coverage.parquet` lists distinct catalogue IDs with section counts and checked and flagged periods. The original order checks use `checked_periods` and `flagged_periods`. Other Stone assertions use `numeric_checks` and `numeric_flags`.
 - `orders.csv` links each generated function key to its citation, dates, text and parent ID.
 - `orders.stone` contains the generated models. `checks.log` contains batch diagnostics, with line numbers local to each batch.
 - `findings.csv` lists reversed or empty periods confirmed by Stone. Findings are a successful scan outcome. Missing proofs, unknowns and unexpected errors stop the run.

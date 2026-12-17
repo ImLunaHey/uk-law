@@ -33,6 +33,14 @@ const categories = {
     "Reversed dates",
     "The order states a cessation date on or before its start date. Check the published text and any corrections.",
   ],
+  commencement: [
+    "Early start date",
+    "The stated start precedes the recorded making or enactment date. Check the original text, retrospective provisions and metadata.",
+  ],
+  commencement_year: [
+    "Early start year",
+    "The stated start precedes the catalogue year. Only the year was available. Check the original text and metadata.",
+  ],
   age_overlap: [
     "Age overlap",
     "Two age ranges share at least one whole year. They may apply to different groups.",
@@ -180,7 +188,13 @@ function Finding({ row }: { row: Row<Report> }) {
   const description = categories[kind][1];
   const open = row.getIsExpanded();
   const period = kind === "period";
-  const numeric = ["age_bounds", "age_overlap", "deadline"].includes(kind);
+  const numeric = [
+    "age_bounds",
+    "age_overlap",
+    "deadline",
+    "commencement",
+    "commencement_year",
+  ].includes(kind);
   return (
     <li>
       <button
@@ -230,8 +244,16 @@ function Method() {
       </p>
       <p>
         Of {format(data.coverage.catalog)} distinct document IDs, {format(data.coverage.linked)} had
-        linked text. Stone checked specific clauses from {format(data.coverage.checked)} document
-        IDs. Other checks searched the full export for matching text and amendment records.
+        linked text. Stone checked specific clauses from {format(data.coverage.checked)} of those
+        documents ({((100 * data.coverage.checked) / data.coverage.linked).toFixed(1)}%). Other
+        checks searched the full export for matching text and amendment records.
+      </p>
+      <p>
+        Commencement checks compare a stated start with the recorded making or enactment date. When
+        only a year is available, Stone can detect an earlier year but cannot check the order of
+        dates within that year. Excluding documents with only this year check leaves{" "}
+        {format(data.coverage.beyondYear)} documents. Coverage counts documents with at least one
+        checked clause. No whole-document proof is implied.
       </p>
       <p>
         Document dates use the enactment or making date recorded by Lex. If only the year is

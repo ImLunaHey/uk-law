@@ -1,6 +1,7 @@
 """Extract bounded patterns. Keep textual candidates separate from solver results."""
 from collections import defaultdict
 import csv
+from datetime import date
 from itertools import combinations
 import json
 from pathlib import Path
@@ -105,6 +106,59 @@ def textual(db):
     yield "competing_edits", db.execute("select count(*) from edits").fetchone()[0], hits
 
 
+# Only direct statements about the instrument itself. Do not infer a start
+# from references to another instrument or from deemed commencement.
+COMMENCEMENT = re.compile(
+    r"(?im)^[ \t]*(?:\(?1\)?[.\s—–-]+(?:\(?1\)?\s+)?)?"
+    r"(?:This (?:Order|Act|Scheme|Instrument)|These (?:Rules|Regulations))\s+"
+    r"(?:may be cited as [^;\n]{1,400}?\b(?P<cited>\d{4}),?\s+(?:and\s+)?(?:(?:they|it)\s+)?)?"
+    r"(?:(?:shall|will)\s+)?comes? into (?:force|operation) on (?:the )?"
+    r"(\d{1,2})(?:st|nd|rd|th)? (?:day of )?([a-z]+) (\d{4})\b"
+    r"(?=\s*(?:[.]|$|and ceases to have effect))"
+)
+
+
+def commencement(db):
+    # Use only unambiguous catalogue metadata. Keep exact and year-only
+    # comparisons separate so a year match never implies a day-level proof.
+    clauses = db.execute("""
+        with dates as (
+            select id, min(try_cast(enactment_date as date)) as made, min(year) as yr
+            from legislation group by id
+            having count(distinct enactment_date) <= 1 and count(distinct year) <= 1
+        )
+        select distinct s.legislation_id, s.id, s.text, d.made, d.yr
+        from legislation_section s join dates d on s.legislation_id=d.id
+        where regexp_matches(s.text, 'comes? into (force|operation) on ', 'i')
+          and s.id not like '%/schedule%'
+        order by s.legislation_id, s.id, s.text
+    """)
+    seen = set()
+    for parent, source, text, made, year in clauses.fetchall():
+        for match in COMMENCEMENT.finditer(text):
+            if match["cited"] and year and int(match["cited"]) != year:
+                continue
+            try:
+                start = date.strptime(" ".join(match.groups()[1:]), "%d %B %Y")
+            except ValueError:
+                continue
+            if (parent, start) in seen:
+                continue
+            seen.add((parent, start))
+            if made:
+                name = "commencement"
+                label = made.isoformat()
+                expr = (f"date({made.year}, {made.month}, {made.day}) <= "
+                        f"date({start.year}, {start.month}, {start.day})")
+            elif year and 1000 <= year <= 9999:
+                name = "commencement_year"
+                label = str(year)
+                expr = f"{year} <= {start.year}"
+            else:
+                continue
+            yield name, parent, source, "", match[0].strip(), f"Lex document date: {label}", "", expr
+
+
 def numeric(db):
     # Many historic records reuse the parent ID for multiple section rows.
     # Keep comparisons inside the same source text, even with a reused ID.
@@ -120,10 +174,10 @@ def numeric(db):
         groups[parent, source, fingerprint][int(lo), int(hi)] = quote
     for (parent, source, fingerprint), bands in groups.items():
         for (lo, hi), quote in bands.items():
-            yield "age_bounds", source, fingerprint, quote, "", "", f"{lo} < {hi}"
+            yield "age_bounds", parent, source, fingerprint, quote, "", "", f"{lo} < {hi}"
         for ((a, b), left), ((c, d), right) in combinations(bands.items(), 2):
             if a < b and c < d:
-                yield ("age_overlap", source, fingerprint, left, right, "age: Int",
+                yield ("age_overlap", parent, source, fingerprint, left, right, "age: Int",
                        f"not (age >= {a} and age < {b} and age >= {c} and age < {d})")
     for parent, source, quote, first, low, second, high, direction in db.execute(
             "select * from days order by all").fetchall():
@@ -131,7 +185,7 @@ def numeric(db):
             continue
         if first.lower() == "earlier" and direction.lower() == "before":
             low, high = high, low
-        yield "deadline", source, "", quote, "", "", f"{int(low)} <= {int(high)}"
+        yield "deadline", parent, source, "", quote, "", "", f"{int(low)} <= {int(high)}"
 
 
 def solve(stone, folder, models):
@@ -174,18 +228,19 @@ def scan(db, folder, stone):
                 stats[name]["unindexed"] = unindexed
             print(name, stats[name], flush=True)
 
-    for name in ("age_bounds", "age_overlap", "deadline"):
+    for name in ("age_bounds", "age_overlap", "deadline", "commencement", "commencement_year"):
         stats[name] = {"queries": 0, "failed": 0}
     rows = list(numeric(db))
+    rows.extend(commencement(db))
     models = [f"@check\ndef p_{i}({args}):\n    assert {expr}\n\n"
               for i, (*_, args, expr) in enumerate(rows)]
     (folder / "patterns.stone").write_text("".join(models))
     failed = solve(stone, folder, models)
     with (folder / "numeric.csv").open("w") as out:
         writer = csv.writer(out)
-        writer.writerow(["key", "pattern", "source", "text_md5", "first", "second", "assertion", "result"])
-        for i, (name, source, fingerprint, first, second, args, expr) in enumerate(rows):
-            writer.writerow([f"p_{i}", name, source, fingerprint, first, second, expr, "failed" if i in failed else "proved"])
+        writer.writerow(["key", "pattern", "legislation_id", "source", "text_md5", "first", "second", "assertion", "result"])
+        for i, (name, parent, source, fingerprint, first, second, args, expr) in enumerate(rows):
+            writer.writerow([f"p_{i}", name, parent, source, fingerprint, first, second, expr, "failed" if i in failed else "proved"])
             metric = stats[name]
             metric["queries"] += 1
             metric["failed"] += i in failed

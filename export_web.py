@@ -21,13 +21,13 @@ def main():
         select count(*), count(*) filter (where with_text > 0) from 'data/coverage.parquet'
     """).fetchone()
     sections = [str(DATA / file["name"]) for file in manifest["collections"]["legislation_section"]["files"]]
-    checked = duckdb.execute("""
-        select count(*) from (
-            select legislation_id from 'data/orders.csv'
-            union
-            select s.legislation_id from read_parquet(?) s join 'data/numeric.csv' n on s.id=n.source
-        )
-    """, [sections]).fetchone()[0]
+    checked, beyond_year = duckdb.execute("""
+        select count(*), count(*) filter (where checked_periods > 0 or id in (
+            select legislation_id from 'data/numeric.csv' where pattern != 'commencement_year'
+        ))
+        from 'data/coverage.parquet'
+        where with_text > 0 and numeric_checks + checked_periods > 0
+    """).fetchone()
     coverage = {key: (title, stamp or "") for key, title, stamp in duckdb.execute("""
         with docs as (
             select id, try_cast(enactment_date as date) as made, year
@@ -71,7 +71,7 @@ def main():
     if len(reports) != expected + sum(1 for _ in rows("findings")) or not queries:
         raise ValueError("Incomplete scan. Run corpus.py first.")
     snapshot = {
-        "coverage": {"catalog": catalog, "linked": linked, "checked": checked},
+        "coverage": {"catalog": catalog, "linked": linked, "checked": checked, "beyondYear": beyond_year},
         "date": manifest["export_date"],
         "records": {k: manifest["collections"][k]["total_records"] for k in
                     ("legislation", "legislation_section", "amendment")},

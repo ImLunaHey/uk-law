@@ -14,6 +14,7 @@ class PatternTests(unittest.TestCase):
         self.db = duckdb.connect()
         self.addCleanup(self.db.close)
         self.db.execute("""create table legislation_section(legislation_id varchar, id varchar, text varchar);
+            create table legislation(id varchar, enactment_date varchar, year integer);
             create table amendment(changed_url varchar, changed_provision_url varchar,
             changed_provision varchar, affecting_legislation varchar,
             affecting_provision_url varchar, type_of_effect varchar)""")
@@ -69,3 +70,22 @@ class PatternTests(unittest.TestCase):
             self.assertEqual(stats['age_overlap']['queries'], 0)
             with (folder / "unindexed.csv").open() as f:
                 self.assertEqual(next(csv.DictReader(f))["target"], "A/article/7")
+
+    def test_commencement_precision_and_scope(self):
+        self.db.execute("""insert into legislation values
+            ('A', '2024-03-01', 2024), ('B', null, 2024), ('C', null, null),
+            ('D', '2024-02-01', 2024), ('D', '2024-03-01', 2024)""")
+        self.add("1.—(1) This Order may be cited as the Sample Order 2024 and shall come into force on 29th February 2024.")
+        self.add("This Order comes into force on 29 February 2024.", 2)
+        self.add("This Order comes into force on 1 March 2024.", 3)
+        self.add("These Rules come into operation on 1st January 2024.", act="B")
+        self.add("These Rules come into force on 31 December 2023.", 2, "B")
+        self.add("This Order comes into force on 31 February 2024.", 4)
+        self.add("This Act shall be deemed to have come into force on 1 April 2023.", 5)
+        self.add("This Order may be cited as the Earlier Order 2020 and comes into force on 1 May 2020.", 6)
+        for act in ("C", "D"):
+            self.add("This Act comes into force on 1 May 2023.", act=act)
+        with tempfile.TemporaryDirectory() as tmp:
+            stats = patterns.scan(self.db, Path(tmp), STONE)
+            self.assertEqual(stats["commencement"], {"queries": 2, "failed": 1})
+            self.assertEqual(stats["commencement_year"], {"queries": 2, "failed": 1})
