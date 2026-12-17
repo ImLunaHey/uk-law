@@ -123,16 +123,21 @@ def main():
     queries, proved, failed = check(rows)
     db.execute("create temp table checked(parent varchar, flagged boolean)")
     db.executemany("insert into checked values (?, ?)", [(r[5], r[2] >= r[3]) for r in rows])
+    patterns.scan(db, DATA, STONE)
+    db.read_csv(str(DATA / "numeric.csv"), all_varchar=True).create_view("numeric_results")
     db.execute("""copy (
         select coverage.*, coalesce(periods,0) as checked_periods,
-               coalesce(flags,0) as flagged_periods
+               coalesce(flags,0) as flagged_periods,
+            coalesce(numeric_checks,0) as numeric_checks, coalesce(numeric_flags,0) as numeric_flags
         from coverage left join (
             select parent, count(*) as periods, count(*) filter(where flagged) as flags
             from checked group by parent
         ) on coverage.id = parent
+        left join (select legislation_id, count(*) as numeric_checks,
+            count(*) filter(where result='failed') as numeric_flags
+            from numeric_results group by legislation_id) on coverage.id = legislation_id
     ) to 'data/coverage.parquet' (format parquet)""")
     print(f"{queries} Stone queries, {proved} proved, {failed} failed")
-    patterns.scan(db, DATA, STONE)
 
 
 if __name__ == "__main__":

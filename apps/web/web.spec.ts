@@ -56,3 +56,28 @@ test("sort the filtered list and CSV by document date", async ({ page }) => {
   await sort.selectOption("");
   await expect(dates.first()).toContainText("19 Oct 2015");
 });
+
+test("show document coverage and distinguish source and target links", async ({ page }) => {
+  await page.goto(pathToFileURL("dist/index.html").href);
+  const progress = page.getByRole("progressbar");
+  await expect(progress).toBeVisible();
+  const [checked, linked] = await progress.evaluate((element) => {
+    const meter = element as HTMLProgressElement;
+    return [meter.value, meter.max];
+  });
+  expect(checked).toBeGreaterThan(0);
+  expect(checked).toBeLessThanOrEqual(linked);
+  await expect(page.locator(".coverage")).toContainText(
+    ((100 * checked) / linked).toFixed(1) + "%",
+  );
+  await page.getByLabel("Finding type").selectOption("refs");
+  await page.locator(".entry").first().click();
+  await expect(page.getByText("Check cited provision", { exact: false })).toHaveAttribute(
+    "href",
+    /^https:\/\/www\.legislation\.gov\.uk\/(?!id\/)/,
+  );
+  await page.getByRole("searchbox").fill("asp/2026/17/schedule/2");
+  await expect(page.locator(".entry").filter({ hasText: "50B" })).toHaveCount(0);
+  await page.getByText("How we count").click();
+  await expect(page.getByRole("table")).toBeVisible();
+});
