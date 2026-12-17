@@ -17,13 +17,42 @@ def rows(name):
 def main():
     manifest = json.loads((DATA / "manifest.json").read_text())
     patterns = json.loads((DATA / "patterns.json").read_text())
-    coverage = dict(duckdb.sql("select id, title from 'data/coverage.parquet'").fetchall())
+    catalog, linked = duckdb.execute("""
+        select count(*), count(*) filter (where with_text > 0) from 'data/coverage.parquet'
+    """).fetchone()
+    sections = [str(DATA / file["name"]) for file in manifest["collections"]["legislation_section"]["files"]]
+    checked = duckdb.execute("""
+        select count(*) from (
+            select legislation_id from 'data/orders.csv'
+            union
+            select s.legislation_id from read_parquet(?) s join 'data/numeric.csv' n on s.id=n.source
+        )
+    """, [sections]).fetchone()[0]
+    coverage = {key: (title, stamp or "") for key, title, stamp in duckdb.execute("""
+        with docs as (
+            select id, try_cast(enactment_date as date) as made, year
+            from 'data/legislation.parquet'
+        )
+        select c.id, c.title, coalesce(
+            cast(min(made) filter (where made between date '1000-01-01' and ?::date) as varchar),
+            cast(min(year) filter (where year between 1000 and year(?::date)) as varchar))
+        from 'data/coverage.parquet' c join docs using (id) group by c.id, c.title
+    """, [manifest["export_date"]]*2).fetchall()}
+    section_years = dict(duckdb.execute("""
+        select legislation_id, cast(min(legislation_year) as varchar)
+        from read_parquet(?) where legislation_year between 1000 and year(?::date)
+        group by legislation_id having count(distinct legislation_year) = 1
+    """, [sections, manifest["export_date"]]).fetchall())
     reports = []
     def add(kind, source, evidence, related=""):
         path = source.split("legislation.gov.uk/id/")[-1]
         parent = re.split(r"/(?:section|article|regulation|schedule|part|rule|chapter|paragraph)/", path)[0]
-        title = coverage.get("http://www.legislation.gov.uk/id/" + parent)
-        reports.append([kind, path, title or parent, evidence, related])
+        key = "http://www.legislation.gov.uk/id/" + parent
+        title, stamp = coverage.get(key, (None, ""))
+        stamp = stamp or section_years.get(key, "")
+        if not stamp and (match := re.match(r"^[a-z]+/(\d{4})/", parent)):
+            stamp = match[1] if "1000" <= match[1] <= manifest["export_date"][:4] else ""
+        reports.append([kind, path, title or parent, evidence, related, stamp])
 
     orders = {r["key"]: r for r in rows("orders")}
     for r in rows("findings"):
@@ -42,6 +71,7 @@ def main():
     if len(reports) != expected + sum(1 for _ in rows("findings")) or not queries:
         raise ValueError("Incomplete scan. Run corpus.py first.")
     snapshot = {
+        "coverage": {"catalog": catalog, "linked": linked, "checked": checked},
         "date": manifest["export_date"],
         "records": {k: manifest["collections"][k]["total_records"] for k in
                     ("legislation", "legislation_section", "amendment")},

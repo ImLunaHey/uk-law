@@ -34,3 +34,25 @@ for (const width of [1280, 375]) {
     await expect(page.locator(".entry")).toHaveCount(10);
   });
 }
+
+test("sort the filtered list and CSV by document date", async ({ page }) => {
+  await page.goto(pathToFileURL("dist/index.html").href);
+  const sort = page.getByLabel("Sort by document date");
+  await page.getByText("Next", { exact: true }).click();
+  await sort.selectOption("desc");
+  await expect(page.locator(".pagination")).toContainText("1–10 of");
+  await page.getByLabel("Finding type").selectOption("period");
+  const dates = page.locator(".citation");
+  await expect(dates.first()).toContainText("23 Oct 2024");
+  await expect(dates.last()).toContainText("19 Oct 2015");
+  const ready = page.waitForEvent("download");
+  await page.getByText("Download CSV").click();
+  const csv = await readFile(await (await ready).path(), "utf8");
+  expect(csv).toContain("Document date");
+  expect(csv.split("\r\n")[1]).toContain("2024-10-23");
+  await sort.selectOption("asc");
+  await expect(dates.first()).toContainText("19 Oct 2015");
+  await sort.selectOption("desc");
+  await sort.selectOption("");
+  await expect(dates.first()).toContainText("19 Oct 2015");
+});
