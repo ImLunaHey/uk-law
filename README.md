@@ -80,3 +80,17 @@ This example models the notice periods in [Employment Rights Act 1996, section 8
 The local executable uses [Stone at 73c8d52](https://github.com/remorses/stone-lang/tree/73c8d5241453683fe259b49b59fd16f7303e02eb) with dynamically linked Z3 5.4.1. On another machine, install Stone using the upstream build instructions and replace `.tools/stone` with `stone`.
 
 The caller must establish employee status, continuity and applicability. Zero means the modelled subsection sets no minimum. Longer contractual terms, waiver, payment in lieu, fixed-term rules and circumstances allowing termination without notice are outside this example. The solver checks the encoded logic. It cannot verify that the translation captures the law.
+
+## Findings website
+
+The static site includes a snapshot of review rows, failed numerical checks and flagged orders. It runs locally without a database or server. Open `apps/web/dist/index.html` after building.
+
+```sh
+cd apps/web
+pnpm install --frozen-lockfile
+pnpm build
+pnpm exec playwright install chromium
+pnpm test
+```
+
+Use `pnpm dev` for local development. The browser tests use the production build and optionally accept a Chromium executable via `CHROME_BIN`. To update the committed snapshot after a new scan, run `./run export_web.py` from the repository root and rebuild. CSV downloads include every row matching the current search and type filter. Source links use Lex identifiers, which can be incomplete for historical records.
