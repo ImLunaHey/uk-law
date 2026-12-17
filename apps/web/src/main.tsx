@@ -26,6 +26,7 @@ import "@fontsource/source-serif-4/latin-600.css";
 import "./style.css";
 import Parliament from "./Parliament";
 import data from "./scan.json";
+import audit from "./audit.json";
 
 type Kind = keyof typeof data.patterns | "period";
 const categories = {
@@ -91,9 +92,16 @@ const date = (s: string) =>
 const sourceUrl = (path: string) =>
   "https://www.legislation.gov.uk/" + path.split("/").map(encodeURIComponent).join("/");
 const pagesize = 10;
+const reviews: Record<string, string[]> = audit.snapshot === data.date ? audit.reviews : {};
+const confirmed = "Confirmed textual discrepancy";
 const reports = data.reports.map((fields, id) => {
   const [kind, path, title, quote, detail, stamp] = fields;
   if (fields.length !== 6 || !isKind(kind)) throw new Error(`Invalid scan row ${id}`);
+  const [assessment, note, evidenceUrl] = reviews[JSON.stringify([kind, path, quote, detail])] ?? [
+    "Unreviewed",
+    "",
+    "",
+  ];
   const citation = path
     .replace(
       /^([a-z]+)\/(\d{4})\/(\d+)/,
@@ -107,17 +115,51 @@ const reports = data.reports.map((fields, id) => {
     quote,
     detail,
     id,
+    assessment,
+    note,
+    evidenceUrl,
     citation,
     documentDate: stamp || undefined,
-    search: [path, title, quote, detail, citation, categories[kind][0]].join(" ").toLowerCase(),
+    search: [path, title, quote, detail, citation, assessment, note, categories[kind][0]]
+      .join(" ")
+      .toLowerCase(),
   };
 });
 type Report = (typeof reports)[number];
-function download(rows: Report[]) {
+const viewNames = ["Confirmed", "Unverified", "All flags"] as const;
+type View = (typeof viewNames)[number];
+const views: Record<View, Report[]> = {
+  Confirmed: reports.filter((r) => r.assessment === confirmed),
+  Unverified: reports.filter((r) =>
+    ["Unresolved", "Likely context issue", "Unreviewed"].includes(r.assessment),
+  ),
+  "All flags": reports,
+};
+
+const descriptions: Record<View, string> = {
+  Confirmed:
+    "We checked these discrepancies against the published text. They may have been corrected since publication.",
+  Unverified: "These candidates still need review. Some may refer to a different law.",
+  "All flags":
+    "Every automated flag, including explained cases and duplicates. Expand a row for the review notes.",
+};
+
+function download(rows: Report[], view: View) {
   const escape = (value: string) =>
     '"' + (/^[=+@-]/.test(value) ? "'" : "") + value.replaceAll('"', '""') + '"';
   const csv = [
-    ["Pattern", "Legislation", "Citation", "Document date", "Evidence", "Detail", "Source"],
+    [
+      "Pattern",
+      "Legislation",
+      "Citation",
+      "Document date",
+      "Evidence",
+      "Detail",
+      "Source",
+      "Assessment",
+      "Review note",
+      "Review link",
+    ],
     ...rows.map((r) => [
       categories[r.kind][0],
       r.title,
@@ -126,13 +168,16 @@ function download(rows: Report[]) {
       r.quote,
       r.detail,
       sourceUrl(r.path),
+      r.assessment,
+      r.note,
+      r.evidenceUrl,
     ]),
   ]
     .map((row) => row.map(escape).join(","))
     .join("\r\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }));
-  a.download = "uk-law-scan-" + data.date + ".csv";
+  a.download = "uk-law-scan-" + view.toLowerCase().replace(" ", "-") + "-" + data.date + ".csv";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -168,7 +213,7 @@ const columns: ColumnDef<Report>[] = [
     accessorKey: "quote",
     header: "Evidence",
     cell: ({ row }) => {
-      const { kind, detail, quote } = row.original;
+      const { kind, detail, quote, assessment, note } = row.original;
       const [start, end] = detail.split(" / ");
       return (
         <span className="evidence">
@@ -177,6 +222,8 @@ const columns: ColumnDef<Report>[] = [
               Starts {date(start)} <br />
               Ends {date(end)}
             </>
+          ) : assessment === confirmed ? (
+            note
           ) : (
             quote
           )}
@@ -188,7 +235,7 @@ const columns: ColumnDef<Report>[] = [
 ];
 
 function Finding({ row }: { row: Row<Report> }) {
-  const { kind, path, quote, detail } = row.original;
+  const { kind, path, quote, detail, assessment, note, evidenceUrl } = row.original;
   const description = categories[kind][1];
   const target =
     kind === "refs" || kind === "definitions"
@@ -220,7 +267,18 @@ function Finding({ row }: { row: Row<Report> }) {
       </button>
       {open && (
         <div className="detail">
-          <p>{description}</p>
+          <p>
+            <strong>{assessment}</strong> ·{" "}
+            {assessment === confirmed && !period ? quote : note || description}
+          </p>
+          {evidenceUrl && evidenceUrl !== sourceUrl(path) && (
+            <p>
+              <a href={evidenceUrl} target="_blank" rel="noreferrer">
+                {assessment === confirmed ? "View published PDF" : "Review source"}{" "}
+                <ArrowUpRight size={16} />
+              </a>
+            </p>
+          )}
           {period && <blockquote>{quote}</blockquote>}
           {numeric && <code>assert {detail}</code>}
           {kind === "competing_edits" ? (
@@ -292,9 +350,11 @@ function Method() {
         {format(coverage.catalog - coverage.linked)} catalogue records lack linked text.
       </p>
       <p>
-        Commencement checks compare a stated start with the recorded making or enactment date. When
-        only a year is available, Stone can detect an earlier year but cannot check the order of
-        dates within that year. Excluding documents with only this year check leaves{" "}
+        Commencement checks compare an instrument’s own start with its recorded making or enactment
+        date. We skip clauses that appear to quote another law, insert replacement text or have
+        unclear authorship. Annexes and schedules need a matching parent citation. When only a year
+        is available, Stone can detect an earlier year but cannot check the order of dates within
+        that year. Excluding documents with only this year check leaves{" "}
         {format(data.coverage.beyondYear)} documents. Coverage counts documents with at least one
         checked clause. No whole-document proof is implied.
       </p>
@@ -309,8 +369,19 @@ function Method() {
       </p>
       <p>
         <a href="https://github.com/remorses/stone-lang">Stone</a> checks dates, whole-year age
-        ranges and deadlines. The other checks compare references, wording and amendment records. A
-        finding is a prompt to inspect the source. It does not establish a legal error.
+        ranges and deadlines. We exclude apparent quotations, replacement provisions and embedded
+        laws from comparisons within the parent document. Where an amendment clearly names the
+        target Act, we check its references against that Act. For competing edits we verify both
+        provision links against their recorded instruments. These rules can miss context. Each
+        finding needs source review.
+      </p>
+      <p>
+        The table counts all {format(reports.length)} automated flags. Confirmed findings are
+        discrepancies checked against published documents, including dates that disagree and
+        competing amendments. Unverified includes unresolved cases and possible context errors. All
+        flags also includes explained cases, duplicate definitions and earlier starts where the
+        heading and provision agree. The review combines automated comparisons with manual source
+        checks.
       </p>
       <table>
         <thead>
@@ -350,9 +421,11 @@ function App() {
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
+  const [view, setView] = useState<View>(views.Confirmed.length ? "Confirmed" : "Unverified");
   const [term, setTerm] = useState("");
   const table = useReactTable({
-    data: reports,
+    data: views[view],
+    getRowId: (row) => String(row.id),
     columns,
     initialState: {
       columnVisibility: { search: false, documentDate: false },
@@ -375,6 +448,7 @@ function App() {
     table.resetColumnFilters();
     table.resetSorting();
     table.resetPageIndex();
+    table.resetExpanded();
   };
   function move(step: 1 | -1) {
     table.setPageIndex((index) => index + step);
@@ -407,8 +481,8 @@ function App() {
             </p>
             <h1>UK legislation scan</h1>
             <p className="intro">
-              Automated checks for potential inconsistencies in UK legislation. Each finding needs
-              review against the original text.
+              Explore discrepancies in published UK legislation and review potential issues flagged
+              by automated checks.
             </p>
           </div>
           <Parliament />
@@ -440,12 +514,36 @@ function App() {
               <button
                 className="download"
                 disabled={!items.length}
-                onClick={() => download(items.map((row) => row.original))}
+                onClick={() =>
+                  download(
+                    items.map((row) => row.original),
+                    view,
+                  )
+                }
               >
                 <Download size={16} />
                 Download CSV
               </button>
             </div>
+            <div className="views" role="group" aria-label="Review status">
+              {viewNames.map((name) => (
+                <button
+                  key={name}
+                  aria-pressed={view === name}
+                  onClick={() => {
+                    if (name !== view) {
+                      reset();
+                      setView(name);
+                    }
+                  }}
+                >
+                  {name} <span>{format(views[name].length)}</span>
+                </button>
+              ))}
+            </div>
+            <p className="view-note" aria-live="polite">
+              {descriptions[view]}
+            </p>
             <div className="tools flex flex-col gap-3 lg:flex-row">
               <label className="grow">
                 <Search size={18} />
@@ -470,11 +568,13 @@ function App() {
                   }}
                 >
                   <option value="">All finding types</option>
-                  {Object.entries(categories).map(([key, [label]]) => (
-                    <option key={key} value={key}>
-                      {label}
-                    </option>
-                  ))}
+                  {Object.entries(categories)
+                    .filter(([key]) => views[view].some((row) => row.kind === key))
+                    .map(([key, [label]]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
                 </select>
                 <ChevronDown size={16} />
               </label>
