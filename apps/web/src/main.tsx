@@ -292,7 +292,9 @@ function Method() {
         {format(coverage.catalog - coverage.linked)} catalogue records lack linked text.
       </p>
       <p>
-        Commencement checks compare a stated start with the recorded making or enactment date. When
+        Commencement checks compare an instrument’s own start with its recorded making or enactment
+        date. We skip clauses that appear to quote another law, insert replacement text or have
+        unclear authorship. Annexes and schedules need a matching parent citation. When
         only a year is available, Stone can detect an earlier year but cannot check the order of
         dates within that year. Excluding documents with only this year check leaves{" "}
         {format(data.coverage.beyondYear)} documents. Coverage counts documents with at least one

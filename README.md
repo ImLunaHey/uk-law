@@ -4,9 +4,9 @@
 
 The [Lex export](https://lex.lab.i.ai.gov.uk/) supplied 220,109 legislation rows, 1,935,268 section rows and 2,628,441 amendment rows across 630 files. Of 219,832 distinct legislation IDs, 172,911 had linked nonblank text. Some section IDs repeat. The export includes historical and EU material and lacks section files for 1996 and 2000–2004. It cannot establish current legal effect or complete coverage of UK law.
 
-Stone checked one or more clauses in 75,414 of the 172,911 catalogue documents with linked text (43.6%). Excluding documents reached solely through a year comparison leaves 39,793 (23.0%). The same catalogue and linked-text restriction gives 1,723 documents for the original checks. One additional historical ID in the original 1,724 was outside that denominator.
+Stone checked one or more clauses in 74,931 of the 172,911 catalogue documents with linked text (43.3%). Excluding documents reached solely through a year comparison leaves 39,498 (22.8%). The same catalogue and linked-text restriction gives 1,723 documents for the original checks. One additional historical ID in the original 1,724 was outside that denominator.
 
-There are 97,497 documents with text but no Stone check, plus 46,921 catalogue IDs without linked text. Use the coverage file to prioritise unmodelled provisions by instrument type. Reaching every document would require filling source gaps and checking at least one meaningful clause in every remaining record. Measuring full provision coverage would also require a versioned provision inventory, independently reviewed rule translations, and explicit handling of definitions, amendments, jurisdiction, exceptions and discretion.
+There are 97,980 documents with text but no Stone check, plus 46,921 catalogue IDs without linked text. Use the coverage file to prioritise unmodelled provisions by instrument type. Reaching every document would require filling source gaps and checking at least one meaningful clause in every remaining record. Measuring full provision coverage would also require a versioned provision inventory, independently reviewed rule translations, and explicit handling of definitions, amendments, jurisdiction, exceptions and discretion.
 
 The original date check recognises one whole-clause form for orders with explicit commencement and cessation dates. It interprets the start as inclusive and the end as exclusive, ignoring amendments and other provisions. It passes the original date order to Stone, which checks that the period is nonempty and that the rule can apply. Independent batches contain up to 100 orders each.
 
@@ -27,14 +27,18 @@ Each check recognises a specific form of wording or a relationship in the export
 
 | Assertion | Queries | Failed |
 | --- | ---: | ---: |
-| Stated start is on or after the recorded making or enactment date | 37,907 | 44 |
-| Stated start year is at least the catalogue year when the full date is missing | 36,140 | 4 |
+| Stated start is on or after the recorded making or enactment date | 37,588 | 14 |
+| Stated start year is at least the catalogue year when the full date is missing | 35,949 | 4 |
 | Explicit period ends on or after its start | 3,478 | 0 |
 | Whole-year age range is nonempty | 1,159 | 1 |
 | Two distinct age bands in one text are disjoint | 621 | 45 |
 | Earliest permitted day is no later than the last | 24 | 0 |
 
-The commencement checks match direct statements about an instrument’s own start, including “come into operation”. They skip schedules, conflicting catalogue metadata, mismatched citation years, invalid calendar dates and explicit deemed commencement. Repeated dates within one instrument are checked once. A year-only check cannot detect a reversed date within that year. Earlier dates may reflect retrospective effect or source errors. The 48 flagged comparisons need review. Period checks accept explicit forms such as “period from” and “beginning on”. Plain changes from one date to another can move a deadline earlier, so those are excluded.
+Before comparing a start date with parent metadata, the scanner classifies each matched clause. Only `parent_legislation` proceeds to Stone. The scanner flags separate instrument headings and conflicting citation years or instrument types as `embedded_legislation`, explicit insertion or substitution instructions as `amendment`, and ambiguous quotes or conflicting titles as `unknown_context`. An amending order can still set its own start. Annexes and schedules require a matching parent title. Outside attachments, the title heuristic allows minor differences with at least 80% shared distinct words relative to the longer word set and matching numbers. A truncated final year can be completed when the rest of the title and the catalogue year agree.
+
+These rules apply before deduplication, regardless of whether the comparison would pass. They cannot reliably identify every quotation or mislinked section. Invalid dates and conflicting date metadata are skipped. Repeated dates within one instrument are checked once. A year-only check cannot detect a reversed date within that year. Earlier dates may reflect retrospective effect or source errors. See the [source review](source-review.md) for examples.
+
+Period checks accept explicit forms such as “period from” and “beginning on”. Plain changes from one date to another can move a deadline earlier, so those are excluded.
 
 The age checks read selected phrases such as “aged 16 or over and under 20” as lower-inclusive and upper-exclusive. They skip recognised fractions and months, and compare valid bands within a single text. A failed overlap check gives a witness age. Eligibility conditions outside the phrase and the structure of source tables are not modelled. The deadline check handles paired numeric day limits before or after a shared event. Calendar exceptions and separate triggering events are outside its scope.
 
@@ -70,6 +74,7 @@ The downloader caches about 2.07 GB and checks file sizes. Move data/ aside to s
 - `orders.stone` contains the generated models. `checks.log` contains batch diagnostics, with line numbers local to each batch.
 - `findings.csv` lists reversed or empty periods confirmed by Stone. Findings are a successful scan outcome. Missing proofs, unknowns and unexpected errors stop the run.
 
+- `contexts.csv` records each matched commencement clause, its parent and source IDs, context and reason before date validation and deduplication. Counts here can exceed the number of Stone checks.
 - `patterns.json` summarises the additional checks. `numeric.csv` maps Stone keys to source IDs, phrases, assertions and outcomes. Age rows also carry a text hash to distinguish reused IDs. `patterns.stone` and `patterns.log` contain the generated assertions and solver output.
 - `review.csv` lists textual candidates with supporting excerpts or amendment sources. `unindexed.csv` separates references without an indexed provision type or identifiable target document. These files are independent of the original order findings.
 

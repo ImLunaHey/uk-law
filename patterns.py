@@ -199,25 +199,86 @@ def date_ranges(db):
                            f"{literal(first)} <= {literal(last)}")
 
 
-def commencement(db):
+# These rules only govern assertions comparing a clause to its parent metadata.
+# The result of the date comparison is deliberately unavailable to the classifier.
+INSTRUMENT = re.compile(r"\b(?:this|these)\s+([a-z]+)", re.I)
+EMBEDDED = re.compile(
+    r"\b(?:draft|proposal for|text of the|reproduction of the)\s+(?:a\s+)?"
+    r"(?:decision|regulation|directive|act|order)\b|\bfederal act on\b|"
+    r"\b(?:nationalrat|parliament of [\w ]+) has decreed\b", re.I)
+AMENDMENT = re.compile(
+    r"\b(?:substitute|insert|replace(?:d by)?|substituted by|inserted)\s*"
+    r"(?:the following(?: (?:section|article|paragraph|regulation))?)?\s*[:—–-]?\s*[“\"]?\s*$", re.I)
+
+
+def title_words(value):
+    return re.findall(r"[a-z0-9]+", re.sub(r"^(?:the|a)\s+", "", value.lower().strip()))
+
+
+def classify(parent, source, text, match, title, year):
+    before = text[:match.start()]
+    if AMENDMENT.search(before[-250:]):
+        return "amendment", "substitution or insertion instruction"
+    if EMBEDDED.search(before):
+        return "embedded_legislation", "separate instrument heading"
+    if match["cited"] and year and int(match["cited"]) != year:
+        return "embedded_legislation", "citation year differs from parent"
+    form = INSTRUMENT.search(match[0])[1].lower().rstrip("s")
+    family = parent.split("/id/")[-1].split("/")[0]
+    expected = {"eudn": "decision", "eur": "regulation", "eudr": "directive",
+                "ukpga": "act", "ukla": "act", "asp": "act", "asc": "act",
+                "nia": "act", "anaw": "act"}.get(family)
+    if expected and form != expected:
+        return "embedded_legislation", "instrument type differs from parent"
+    # An amending instrument's own commencement is still a parent clause.
+    if before.count("“") > before.count("”") or before.count('"') % 2:
+        return "unknown_context", "possible quotation"
+    named = re.search(r"may be cited as\s+", match[0], re.I) if match["cited"] else None
+    identified = False
+    if title and named:
+        words = title_words(match[0][named.end():match.end("cited") - match.start()])
+        catalog = title_words(title)
+        # Some catalogue titles end partway through the year (e.g. "Order 2").
+        if (year and catalog and catalog[:-1] == words[:-1]
+                and words[-1] == str(year) and str(year).startswith(catalog[-1])):
+            catalog[-1] = str(year)
+        identified = words == catalog
+        # Even near-identical names can distinguish numbered instruments.
+        numbers = [word for word in words if word.isdigit()]
+        catalog_numbers = [word for word in catalog if word.isdigit()]
+        overlap = len(set(words) & set(catalog)) / max(len(set(words)), len(set(catalog)))
+        if not identified and (numbers != catalog_numbers or overlap < 0.8):
+            return "unknown_context", "citation and catalogue titles disagree"
+    if re.search(r"/(?:annex|schedule)(?:/|$)", source, re.I) and not identified:
+        return "unknown_context", "attachment with no matching parent citation"
+    if not named and title and not expected:
+        forms = re.findall(r"\b(order|regulation|rule|scheme|direction|warrant|byelaw)s?\b", title, re.I)
+        if forms and forms[-1].lower() != form:
+            return "unknown_context", "instrument type conflicts with title"
+    return "parent_legislation", "direct commencement clause"
+
+
+def commencement(db, audit=None):
     # Use only unambiguous catalogue metadata. Keep exact and year-only
     # comparisons separate so a year match never implies a day-level proof.
     clauses = db.execute("""
         with dates as (
-            select id, min(try_cast(enactment_date as date)) as made, min(year) as yr
+            select id, min(try_cast(enactment_date as date)) as made, min(year) as yr, min(title) as title
             from legislation group by id
             having count(distinct enactment_date) <= 1 and count(distinct year) <= 1
         )
-        select distinct s.legislation_id, s.id, s.text, d.made, d.yr
+        select distinct s.legislation_id, s.id, s.text, d.made, d.yr, d.title
         from legislation_section s join dates d on s.legislation_id=d.id
         where regexp_matches(s.text, '(comes?|enter) into (force|operation) on ', 'i')
-          and s.id not like '%/schedule%'
         order by s.legislation_id, s.id, s.text
     """)
     seen = set()
-    for parent, source, text, made, year in clauses.fetchall():
+    for parent, source, text, made, year, title in clauses.fetchall():
         for match in COMMENCEMENT.finditer(text):
-            if match["cited"] and year and int(match["cited"]) != year:
+            context, reason = classify(parent, source, text, match, title, year)
+            if audit is not None:
+                audit.writerow([parent, source, match[0].strip(), context, reason])
+            if context != "parent_legislation":
                 continue
             try:
                 start = parse_date(match.groups()[1:])
@@ -311,7 +372,10 @@ def scan(db, folder, stone):
     for name in ("age_bounds", "age_overlap", "deadline", "commencement", "commencement_year", "date_range"):
         stats[name] = {"queries": 0, "failed": 0}
     rows = list(numeric(db))
-    rows.extend(commencement(db))
+    with (folder / "contexts.csv").open("w") as out:
+        audit = csv.writer(out)
+        audit.writerow(["legislation_id", "source", "clause", "context", "reason"])
+        rows.extend(commencement(db, audit))
     rows.extend(date_ranges(db))
     models = [f"@check\ndef p_{i}({args}):\n    assert {expr}\n\n"
               for i, (*_, args, expr) in enumerate(rows)]

@@ -118,3 +118,46 @@ class PatternTests(unittest.TestCase):
             stats = patterns.scan(self.db, Path(tmp), STONE)
             for key in ("commencement", "date_range"):
                 self.assertEqual(stats[key], {"queries": 2, "failed": 1})
+
+    def test_commencement_context_before_date_comparison(self):
+        self.db.execute("""insert into legislation values
+            ('eudn/2007/477', '2007-06-25', 2007, 'Commission Decision of 25 June 2007'),
+            ('A', '2024-02-01', 2024, 'The Sample (Amendment) Order 2024')""")
+        self.db.executemany("insert into legislation_section values (?, ?, ?)", [
+            ('eudn/2007/477', 'eudn/2007/477/annex',
+             'ANNEX Federal Act on television rights\n§ 11\nThis Act shall enter into force on 1 August 2001.'),
+            ('eudn/2007/477', 'eudn/2007/477/annex/2',
+             'ANNEX Proposal for\nDECISION No …\nThis Decision shall enter into force on 1 January 2011.'),
+            ('A', 'A/article/2', 'For article 1 substitute—\nThis Order comes into force on 1 June 2024.'),
+            ('A', 'A/article/3', 'These Regulations shall come into force on 1 April 2024.'),
+            ('A', 'A/annex/1', 'This Order comes into force on 1 May 2024.'),
+            ('A', 'A/annex/2', 'This Order may be cited as the Sample (Amendment) Order 2024 and comes into force on 1 June 2024.'),
+            ('A', 'A/article/1', 'This Order may be cited as the Unrelated Traffic Order 2024 and comes into force on 1 March 2024.'),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            stats = patterns.scan(self.db, Path(tmp), STONE)
+            self.assertEqual(stats["commencement"], {"queries": 1, "failed": 0})
+            with (Path(tmp) / "contexts.csv").open() as f:
+                contexts = {r["source"]: r["context"] for r in csv.DictReader(f)}
+            self.assertEqual(contexts, {
+                'eudn/2007/477/annex': 'embedded_legislation',
+                'eudn/2007/477/annex/2': 'embedded_legislation',
+                'A/article/2': 'amendment', 'A/article/3': 'unknown_context',
+                'A/annex/1': 'unknown_context', 'A/annex/2': 'parent_legislation',
+                'A/article/1': 'unknown_context',
+            })
+
+    def test_citation_identity(self):
+        text = ('This Order may be cited as the Police Act 1988 (Amendment) '
+                '(No. 2) Order 2024 and comes into force on 1 January 2024.')
+        match = patterns.COMMENCEMENT.search(text)
+        for number, suffix, expected in [
+            (2, '2024', 'parent_legislation'),
+            (2, '2', 'parent_legislation'),
+            (3, '2024', 'unknown_context'),
+            (2, '2023', 'unknown_context'),
+        ]:
+            title = f'The Police Act 1988 (Amendment) (No. {number}) Order {suffix}'
+            with self.subTest(title=title):
+                context, _ = patterns.classify('A', 'A/article/1', text, match, title, 2024)
+                self.assertEqual(context, expected)
