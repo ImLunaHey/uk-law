@@ -36,3 +36,13 @@ In [SI 1997/2863, regulation 8](https://www.legislation.gov.uk/uksi/1997/2863/ma
 Of the original 1,073 order periods, the catalogue title for SSI 2017/185 repeats a truncated phrase. Its identity remains uncertain. The title for SSI 2011/398 differs in the spacing of “40 mph”, which the scanner now normalizes. Both previously flagged reversed order periods remain in the report.
 
 Relative to the initial commencement scan, the report has 857 fewer missing-reference rows, 14 fewer definition rows and three fewer age-overlap rows. Definition rows can overlap reference rows. The number of Stone queries fell from 84,184 to 83,422, including both passing and failing checks. The 1,860 remaining rows are review candidates. Excluded rows have not all been individually verified.
+
+## Website review of the 1,860 flags
+
+On 17 December 2026 the review identified nine discrepancies in the published text. The two reversed periods in the [scan results](README.md) and four printed date differences above account for six. Three more are visible in the following documents.
+
+- [SI 2007/1175](https://www.legislation.gov.uk/uksi/2007/1175/pdfs/uksi_20071175_en.pdf) gives 6 April 2007 in the heading and 6 April 2006 in regulation 1.
+- [WSI 2016/417](https://www.legislation.gov.uk/wsi/2016/417/pdfs/wsi_20160417_mi.pdf) gives 16 March 2016 in the heading and 16 March 2015 in English article 1(2).
+- [NISR 2021/3](https://www.legislation.gov.uk/nisr/2021/3/pdfs/nisr_20210003_en.pdf) replaces regulation 4DA(2) in regulation 7 and omits it in regulation 8. Regulation 1(2) sets one start time for the instrument.
+
+The Unverified view contains 560 possible context errors and 85 unresolved cases. All flags also includes 1,161 explained alerts, 43 duplicate definition lookups and two earlier starts where the printed dates agree. The review used the Lex export, the [LawCodex rendering](https://github.com/LawCodex/gb/tree/af30e9b9ac0ac80f320f24829da8ef5a3c7a9d9c) and targeted manual checks of official sources. Only the nine confirmed discrepancies were required to have direct evidence in published documents. These counts cannot establish a legal error rate.

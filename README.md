@@ -130,3 +130,9 @@ After running the Lex scan, use `./run official_sample.py` to try five fixed mis
 The sample checks the document identifier and extracts text from supported top-level provisions, schedules and annexes. It omits metadata, explanatory notes, historical alternatives, formatting and some tables. The original XML remains available for verification. A successful extraction does not guarantee a complete document. The default XML may be revised or as made and can differ in date from the Lex snapshot.
 
 `results.csv` lists document outcomes. `sections.jsonl` contains provision IDs, flattened text, source URLs, returned document URIs and retrieval times. Neither file changes the main scan, reported coverage or website.
+
+### Review status
+
+The site opens on confirmed textual discrepancies. Unverified collects unresolved cases, possible context mistakes and any newly scanned rows awaiting review. All flags includes the complete automated report. Download CSV exports the active view with filters and sorting applied, including the review notes and links.
+
+The [review data](apps/web/src/audit.json) is specific to the export date. Each key is a JSON array of the pattern, citation path, evidence and detail, so changing the order of rows cannot transfer a decision. A new snapshot or changed evidence defaults to unreviewed. When there are no confirmations the site opens on Unverified. See the [source review](source-review.md) for scope and examples.

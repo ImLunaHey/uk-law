@@ -450,3 +450,39 @@ th:first-child {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.views {
+  display: flex;
+  gap: clamp(12px, 4vw, 28px);
+  border-bottom: 1px solid var(--line);
+  margin-top: 12px;
+}
+.views button {
+  padding: 10px 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 550;
+}
+.views button[aria-pressed="true"],
+.views button:hover {
+  color: var(--blue);
+  border-color: currentColor;
+}
+.views span {
+  font-weight: 400;
+  margin-left: 3px;
+}
+.view-note {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+@media (max-width: 540px) {
+  .views {
+    justify-content: space-between;
+    gap: 5px;
+  }
+  .views button {
+    font-size: 12px;
+  }
+}
