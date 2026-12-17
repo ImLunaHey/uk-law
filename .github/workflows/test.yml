@@ -1,0 +1,16 @@
+name: Test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.7'
+      - run: pip install -r requirements.txt
+      - run: cargo install --locked --git https://github.com/remorses/stone-lang --rev 73c8d5241453683fe259b49b59fd16f7303e02eb stone
+      - run: python -m unittest
+      - run: stone test notice.stone && stone check notice.stone
