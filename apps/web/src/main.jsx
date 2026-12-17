@@ -1,3 +1,10 @@
+import {
+  flexRender,
+  getCoreRowModel,
+  getFilteredRowModel,
+  getPaginationRowModel,
+  useReactTable,
+} from "@tanstack/react-table";
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -103,30 +110,66 @@ function download(rows) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-function Finding({ row }) {
-  const { kind, path, title, quote, detail, citation } = row;
-  const [label, description] = categories[kind];
-  const [open, setOpen] = useState(false);
-  const period = kind === "period";
-  const numeric = ["age_bounds", "age_overlap", "deadline"].includes(kind);
-  return (
-    <li>
-      <button className="entry columns" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span className="min-w-0">
-          <span className={open ? "block" : "line-clamp-2"}>{title}</span>
-          <span className="citation">{citation}</span>
-        </span>
-        <span className={"tag " + kind}>{label}</span>
+const columns = [
+  {
+    accessorKey: "title",
+    header: "Legislation",
+    cell: ({ row }) => (
+      <span className="min-w-0">
+        <span className={row.getIsExpanded() ? "block" : "line-clamp-2"}>{row.original.title}</span>
+        <span className="citation">{row.original.citation}</span>
+      </span>
+    ),
+  },
+  {
+    accessorKey: "kind",
+    header: "Finding type",
+    filterFn: "equalsString",
+    cell: ({ getValue }) => (
+      <span className={"tag " + getValue()}>{categories[getValue()][0]}</span>
+    ),
+  },
+  {
+    accessorKey: "quote",
+    header: "Evidence",
+    cell: ({ row }) => {
+      const { kind, detail, quote } = row.original;
+      const [start, end] = detail.split(" / ");
+      return (
         <span className="evidence">
-          {period ? (
+          {kind === "period" ? (
             <>
-              Starts {date(detail.split(" / ")[0])} <br />
-              Ends {date(detail.split(" / ")[1])}
+              Starts {date(start)} <br />
+              Ends {date(end)}
             </>
           ) : (
             quote
           )}
         </span>
+      );
+    },
+  },
+  { accessorKey: "search", filterFn: "includesString" },
+];
+
+function Finding({ row }) {
+  const { kind, path, quote, detail } = row.original;
+  const description = categories[kind][1];
+  const open = row.getIsExpanded();
+  const period = kind === "period";
+  const numeric = ["age_bounds", "age_overlap", "deadline"].includes(kind);
+  return (
+    <li>
+      <button
+        className="entry columns"
+        onClick={row.getToggleExpandedHandler()}
+        aria-expanded={open}
+      >
+        {row.getVisibleCells().map((cell) => (
+          <React.Fragment key={cell.id}>
+            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+          </React.Fragment>
+        ))}
         <ChevronDown className={open ? "rotate-180" : ""} size={18} />
       </button>
       {open && (
@@ -205,18 +248,28 @@ function App() {
     return () => window.removeEventListener("hashchange", change);
   }, []);
   const [term, setTerm] = useState("");
-  const [type, setType] = useState("");
-  const [page, setPage] = useState(0);
-  const query = term.trim().toLowerCase();
-  const items = reports.filter((r) => (!type || type === r.kind) && r.search.includes(query));
-  const first = page * pagesize;
+  const table = useReactTable({
+    data: reports,
+    columns,
+    initialState: {
+      columnVisibility: { search: false },
+      pagination: { pageSize: pagesize, pageIndex: 0 },
+    },
+    getCoreRowModel: getCoreRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
+    getRowCanExpand: () => true,
+  });
+  const type = table.getColumn("kind");
+  const items = table.getFilteredRowModel().rows;
+  const first = table.getState().pagination.pageIndex * pagesize;
   const reset = () => {
     setTerm("");
-    setType("");
-    setPage(0);
+    table.resetColumnFilters();
+    table.resetPageIndex();
   };
   function move(step) {
-    setPage(page + step);
+    table.setPageIndex((index) => index + step);
     document.getElementById("list").focus();
   }
   return (
@@ -273,7 +326,11 @@ function App() {
               <h2>
                 Findings <span aria-live="polite">{format(items.length)}</span>
               </h2>
-              <button className="download" disabled={!items.length} onClick={() => download(items)}>
+              <button
+                className="download"
+                disabled={!items.length}
+                onClick={() => download(items.map((row) => row.original))}
+              >
                 <Download size={16} />
                 Download CSV
               </button>
@@ -288,7 +345,7 @@ function App() {
                   value={term}
                   onChange={(e) => {
                     setTerm(e.target.value);
-                    setPage(0);
+                    table.getColumn("search").setFilterValue(e.target.value.trim());
                   }}
                 />
               </label>
@@ -296,10 +353,9 @@ function App() {
                 <SlidersHorizontal size={16} />
                 <select
                   aria-label="Finding type"
-                  value={type}
+                  value={type.getFilterValue() ?? ""}
                   onChange={(e) => {
-                    setType(e.target.value);
-                    setPage(0);
+                    type.setFilterValue(e.target.value);
                   }}
                 >
                   <option value="">All finding types</option>
@@ -313,12 +369,12 @@ function App() {
               </label>
             </div>
             <div className="columns headings" aria-hidden="true">
-              <span>Legislation</span>
-              <span>Finding type</span>
-              <span>Evidence</span>
+              {table.getVisibleLeafColumns().map((column) => (
+                <span key={column.id}>{column.columnDef.header}</span>
+              ))}
             </div>
             <ul>
-              {items.slice(first, first + pagesize).map((row) => (
+              {table.getRowModel().rows.map((row) => (
                 <Finding key={row.id} row={row} />
               ))}
             </ul>
@@ -336,11 +392,11 @@ function App() {
                   {format(items.length)}
                 </span>
                 <div className="flex gap-2">
-                  <button disabled={!page} onClick={() => move(-1)}>
+                  <button disabled={!table.getCanPreviousPage()} onClick={() => move(-1)}>
                     <ChevronLeft size={16} />
                     Previous
                   </button>
-                  <button disabled={first + pagesize >= items.length} onClick={() => move(1)}>
+                  <button disabled={!table.getCanNextPage()} onClick={() => move(1)}>
                     Next
                     <ChevronRight size={16} />
                   </button>
