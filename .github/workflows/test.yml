@@ -14,6 +14,15 @@ jobs:
         with:
           python-version: '3.14.7'
       - run: pip install -r requirements.txt
-      - run: cargo install --locked --git https://github.com/remorses/stone-lang --rev 73c8d5241453683fe259b49b59fd16f7303e02eb stone
+      - name: Install Stone 0.1.0 with bundled Z3
+        run: |
+          mkdir -p "$RUNNER_TEMP/stone-bin"
+          cd "$RUNNER_TEMP/stone-bin"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/remorses/stone-lang/releases/download/v0.1.0/stone-x86_64-unknown-linux-gnu.tar.gz -o stone.tar.gz
+          echo "7806e3b6d572dac4e8da15def6c50ec932780b072c8dfdcbe12480c287e19d32  stone.tar.gz" | sha256sum --check
+          tar -xzf stone.tar.gz stone
+          ./stone --version
+          echo "$PWD" >> "$GITHUB_PATH"
       - run: python -m unittest
       - run: stone test notice.stone && stone check notice.stone

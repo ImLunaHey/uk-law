@@ -46,7 +46,7 @@ The age checks read selected phrases such as “aged 16 or over and under 20” 
 
 ## Reproduce
 
-Use Python 3.14 with an English date locale and Stone at the revision below. On a fresh checkout create the virtual environment with `python -m venv .venv` and run `.venv/bin/pip install -r requirements.txt`. The current workspace already has both tools.
+Use Python 3.14 with an English date locale and [Stone v0.1.0](https://github.com/remorses/stone-lang/releases/tag/v0.1.0). On a fresh checkout create the virtual environment with `python -m venv .venv` and run `.venv/bin/pip install -r requirements.txt`. The current workspace already has both tools.
 
 ```sh
 ./run download.py
@@ -77,7 +77,7 @@ This example models the notice periods in [Employment Rights Act 1996, section 8
 .tools/stone run notice.stone employee_weeks --input service.json --trace
 ```
 
-The local executable uses [Stone at 73c8d52](https://github.com/remorses/stone-lang/tree/73c8d5241453683fe259b49b59fd16f7303e02eb) with dynamically linked Z3 5.4.1. On another machine, install Stone using the upstream build instructions and replace `.tools/stone` with `stone`.
+The local executable uses [Stone at 73c8d52](https://github.com/remorses/stone-lang/tree/73c8d5241453683fe259b49b59fd16f7303e02eb) with dynamically linked Z3 5.4.1. CI uses the checksum-verified Linux x86-64 release of Stone v0.1.0 with bundled Z3. On another machine, download the release for your platform, verify its SHA-256, and place the executable at `.tools/stone` or on your PATH as `stone`.
 
 The caller must establish employee status, continuity and applicability. Zero means the modelled subsection sets no minimum. Longer contractual terms, waiver, payment in lieu, fixed-term rules and circumstances allowing termination without notice are outside this example. The solver checks the encoded logic. It cannot verify that the translation captures the law.
 
