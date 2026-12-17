@@ -1,0 +1,36 @@
+import { test, expect } from "@playwright/test";
+import { pathToFileURL } from "node:url";
+import { readFile } from "node:fs/promises";
+
+test.use({ launchOptions: { executablePath: process.env.CHROME_BIN } });
+for (const width of [1280, 375]) {
+  test("browse the offline report at " + width, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(pathToFileURL("dist/index.html").href);
+    await expect(page.locator(".entry")).toHaveCount(10);
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: testInfo.outputPath("report.png") });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await page.getByText("Next", { exact: true }).click();
+    await expect(page.locator(".pagination")).toContainText("11–20");
+    await page.getByLabel("Finding type").selectOption("period");
+    await expect(page.locator(".entry")).toHaveCount(2);
+    await page.getByRole("searchbox").fill("2024/287");
+    await page.locator(".entry").click();
+    await expect(page.locator(".detail a")).toHaveAttribute(
+      "href",
+      "https://www.legislation.gov.uk/ssi/2024/287",
+    );
+    const ready = page.waitForEvent("download");
+    await page.getByText("Download CSV").click();
+    const csv = await readFile(await (await ready).path(), "utf8");
+    expect(csv).toContain("2024/287");
+    expect(csv).not.toContain("2015/355");
+    await page.getByRole("searchbox").fill("unmatchedterm");
+    await page.getByText("Clear filters").click();
+    await page.getByText("Methodology").click();
+    await expect(page.getByRole("table")).toBeVisible();
+    await page.getByText("Findings", { exact: true }).click();
+    await expect(page.locator(".entry")).toHaveCount(10);
+  });
+}

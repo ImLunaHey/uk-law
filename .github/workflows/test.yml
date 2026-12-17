@@ -1,0 +1,28 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14.7'
+      - run: pip install -r requirements.txt
+      - name: Install Stone 0.1.0 with bundled Z3
+        run: |
+          mkdir -p "$RUNNER_TEMP/stone-bin"
+          cd "$RUNNER_TEMP/stone-bin"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/remorses/stone-lang/releases/download/v0.1.0/stone-x86_64-unknown-linux-gnu.tar.gz -o stone.tar.gz
+          echo "7806e3b6d572dac4e8da15def6c50ec932780b072c8dfdcbe12480c287e19d32  stone.tar.gz" | sha256sum --check
+          tar -xzf stone.tar.gz stone
+          ./stone --version
+          echo "$PWD" >> "$GITHUB_PATH"
+      - run: python -m unittest
+      - run: stone test notice.stone && stone check notice.stone
